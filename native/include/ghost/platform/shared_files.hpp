@@ -4,7 +4,7 @@
 #include <filesystem>
 #include <string>
 
-// Snapshot exchange with the Python bridge. Reads are bounded; writes replace complete files.
+// Snapshot exchange with the networking worker. Reads are bounded; writes replace complete files.
 namespace ghost::platform
 {
 inline bool read_shared(const std::filesystem::path& path, std::string& text)

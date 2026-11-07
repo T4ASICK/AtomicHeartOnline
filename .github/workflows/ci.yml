@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Protocol, network and animation tooling tests
+      - name: Resource tooling tests
         run: python -B -m unittest discover -s tests -v
 
   native:
@@ -32,9 +32,16 @@ jobs:
       - name: Build DLL and run native tests
         shell: powershell
         run: ./tools/build_native.ps1 -Test
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Native client processes and AHG6 wire regression
+        env:
+          AHG_REQUIRE_NATIVE_TESTS: '1'
+        run: python -B -m unittest discover -s tests -p test_native_network.py -v
       - name: Compile public headers independently
         shell: powershell
         run: ./tools/check_native_headers.ps1
-      - name: Check player ZIP, required Python and separate symbols
+      - name: Check native player ZIP and separate symbols
         shell: powershell
         run: ./tests/test_package.ps1

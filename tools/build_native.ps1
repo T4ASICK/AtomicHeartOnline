@@ -20,6 +20,7 @@ if ($Test) {
     $Commands += @(
         "cl $CompilerFlags /LD tests\steam_route_fixture.cpp /Fe:steam_route_fixture.dll"
         "cl $CompilerFlags /LD tests\steam_client_fixture.cpp /Fe:steam_client_fixture.dll"
+        "cl $CompilerFlags /LD tests\steam_network_fixture.cpp /Fe:steam_network_fixture.dll"
         'if not exist route_game mkdir route_game'
         'if not exist route_real mkdir route_real'
         'copy /y steam_client_fixture.dll route_game\steamclient64.dll >nul'

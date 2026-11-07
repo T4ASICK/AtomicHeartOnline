@@ -20,14 +20,14 @@ int main()
             rows += "p" + std::to_string(i) + "\tSameName\ts\t1\t/Game/Test\t0\t0\t90\t0\t0\t0\t0";
             for (int column = 0; column < 25; ++column)
                 rows += "\t0";
-            rows += '\n';
+            rows += "\tprocedural_p3\n";
         }
-        auto roster = parse_roster("AHGR3\tb\t1\t7\n" + rows);
+        auto roster = parse_roster("AHGR6\tb\t1\t7\n" + rows);
         check(roster && roster->players.size() == 7, "seven remote players accepted");
-        check(!parse_roster("AHGR3\tb\t1\t8\n" + rows), "eight remotes rejected");
+        check(!parse_roster("AHGR6\tb\t1\t8\n" + rows), "eight remotes rejected");
         auto duplicates = rows;
         duplicates.replace(duplicates.find("p1"), 2, "p0");
-        check(!parse_roster("AHGR3\tb\t1\t7\n" + duplicates), "duplicate identities rejected");
+        check(!parse_roster("AHGR6\tb\t1\t7\n" + duplicates), "duplicate identities rejected");
         RosterFeed feed;
         feed.push(*roster, 1.0);
         auto next = *roster;

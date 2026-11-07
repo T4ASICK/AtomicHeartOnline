@@ -2,7 +2,7 @@ param(
     [string]$GamePath = "C:\Program Files (x86)\Steam\steamapps\common\Atomic Heart",
     [switch]$Uninstall,
     [switch]$DryRun,
-    [ValidateSet('runner','story_p3','procedural_p3')][string]$CharacterModel='procedural_p3'
+    [ValidateSet('runner','story_p3','procedural_p3','larisa','rafik')][string]$CharacterModel
 )
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
@@ -38,9 +38,8 @@ if (!$Uninstall) {
     if (!(Test-Path -LiteralPath (Join-Path $Win64 'UE4SS_Signatures') -PathType Container)) {
         throw 'UE4SS installation incomplete; install the Atomic Heart UE4SS_Signatures folder separately.'
     }
-    if (!(Test-Path -LiteralPath (Join-Path $ProjectRoot 'runtime\python\python.exe')) -and
-        !(Get-Command python -ErrorAction SilentlyContinue)) {
-        throw 'The lobby menu needs Python. Use the complete player archive.'
+    if (!(Test-Path -LiteralPath (Join-Path $ProjectRoot 'runtime/steam/steam_api64.dll') -PathType Leaf)) {
+        throw 'Steam runtime missing. Use the complete native mod archive.'
     }
 }
 if ($DryRun) {
@@ -88,29 +87,8 @@ if (!(Test-Path -LiteralPath (Join-Path $Lua 'settings.ini'))) {
     Copy-Item -LiteralPath (Join-Path $ProjectRoot 'mod\AHGhostCoop\settings.ini') -Destination $Lua
 }
 Copy-Item -LiteralPath $Dll -Destination (Join-Path $Native 'main.dll') -Force
-# The DLL starts this companion with CREATE_NO_WINDOW. Keep its dependencies
-# beside the installed mod so the release folder may be moved after installation.
+# Only the independent Steam SDK is needed. Networking runs inside the mod DLL.
 $Bridge=Join-Path $Lua 'bridge'
-$ServerSource=Join-Path $ProjectRoot 'server'
-foreach ($File in Get-ChildItem -LiteralPath $ServerSource -Recurse -File -Filter '*.py') {
-    if ($File.FullName -match '[\\/]__pycache__[\\/]') { continue }
-    $Destination=Join-Path $Bridge ('server\'+$File.FullName.Substring($ServerSource.Length+1))
-    New-Item -ItemType Directory -Path (Split-Path -Parent $Destination) -Force | Out-Null
-    Copy-Item -LiteralPath $File.FullName -Destination $Destination -Force
-}
-$PortablePython=Join-Path $ProjectRoot 'runtime\python'
-if (Test-Path -LiteralPath (Join-Path $PortablePython 'python.exe')) {
-    $Runtime=Join-Path $Bridge 'runtime'
-    New-Item -ItemType Directory -Path $Runtime -Force | Out-Null
-    Copy-Item -LiteralPath $PortablePython -Destination $Runtime -Recurse -Force
-    $Python=Join-Path $Runtime 'python\pythonw.exe'
-    if (!(Test-Path -LiteralPath $Python)) { $Python=Join-Path $Runtime 'python\python.exe' }
-} else {
-    $SystemPython=Get-Command python -ErrorAction SilentlyContinue
-    if (!$SystemPython) { throw 'The lobby menu needs Python. Use the complete player archive.' }
-    $Python=$SystemPython.Source
-}
-[IO.File]::WriteAllText((Join-Path $Bridge 'runtime.ini'),"[Runtime]`r`nPythonPath=$Python`r`n",[Text.Encoding]::Unicode)
 $SteamRuntime=Join-Path $ProjectRoot 'runtime\steam'
 if (Test-Path -LiteralPath $SteamRuntime) {
     $Runtime=Join-Path $Bridge 'runtime'
@@ -164,5 +142,5 @@ $OldPak = Join-Path $GamePath 'AtomicHeart\Content\Paks\LogicMods\AHGhostCoop.pa
 if (Test-Path -LiteralPath $OldPak) {
     Move-Item -LiteralPath $OldPak -Destination (Join-Path $Backup 'AHGhostCoop.pak')
 }
-Write-Host "Installed Ghost Co-op 0.10.6-preview. Backup: $Backup"
-Write-Host 'Home opens Steam / LAN lobby controls and the teleport player list. No separate launcher is required.'
+Write-Host "Installed Ghost Co-op 0.12.0 (native networking, no Python). Backup: $Backup"
+Write-Host 'Home opens Session, Players and Customization. No separate launcher is required.'

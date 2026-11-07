@@ -49,9 +49,10 @@ try {
     Assert (!(Test-Path -LiteralPath (Join-Path $Mods 'AHGhostCoopNative\dlls\main.dll'))) 'Dry run installed the mod'
     & $Installer -GamePath $Game
     $Bridge=Join-Path $Mods 'AHGhostCoop\bridge'
-    Assert (Test-Path -LiteralPath (Join-Path $Bridge 'server\ghost_coop\gui_service.py')) 'Installed menu service missing'
-    Assert (Test-Path -LiteralPath (Join-Path $Bridge 'runtime.ini')) 'Installed menu Python configuration missing'
-    Assert (!(Get-ChildItem -LiteralPath $Bridge -Recurse -File -Filter '*.pyc')) 'Python cache files entered the installation'
+    Assert (Test-Path -LiteralPath (Join-Path $Bridge 'runtime/steam/ahg_steam_api64.dll')) 'Independent Steam SDK missing'
+    Assert (!(Test-Path -LiteralPath (Join-Path $Bridge 'server'))) 'Installer installed a Python bridge'
+    Assert (!(Test-Path -LiteralPath (Join-Path $Bridge 'runtime/python'))) 'Installer installed a Python interpreter'
+    Assert (!(Test-Path -LiteralPath (Join-Path $Bridge 'runtime.ini'))) 'Installer wrote obsolete Python settings'
     $NavPak=Join-Path $Game 'AtomicHeart\Content\Paks\~mods\AHGhostCoopNavigation_P.pak'
     Assert (Test-Path -LiteralPath $NavPak) 'Navigation widget pak missing'
     $Config=Join-Path $Mods 'AHGhostCoop\settings.ini'
@@ -59,6 +60,9 @@ try {
     [IO.File]::WriteAllText($Config,"[Visual]`nFeetOffset=-91`nMeshYawOffset=-90`n")
     $State=Join-Path $Mods 'AHGhostCoop\state'
     New-Item -ItemType Directory -Path $State -Force | Out-Null
+    $Profile=Join-Path $State 'profile.json'
+    [IO.File]::WriteAllText($Profile,'{"version":1,"name":"Persistent player"}',[Text.UTF8Encoding]::new($false))
+    $ProfileHash=(Get-FileHash -LiteralPath $Profile).Hash
     $Lock=[IO.File]::Open((Join-Path $State 'bridge.lock'),'OpenOrCreate','ReadWrite','ReadWrite')
     $Lock.WriteByte(48)
     $Lock.Lock(0,1)
@@ -74,17 +78,51 @@ try {
     & $Installer -GamePath $Game -CharacterModel story_p3
     Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=story_p3')) 'Story P3 selection missing'
     & $Installer -GamePath $Game
-    Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=procedural_p3')) 'Default reinstall did not select procedural model'
+    Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=story_p3')) 'Reinstall reset the selected skin'
     & $Installer -GamePath $Game -CharacterModel procedural_p3
     Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=procedural_p3')) 'Procedural selection missing'
     & $Installer -GamePath $Game
     Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=procedural_p3')) 'Reinstall reset procedural model'
     & $Installer -GamePath $Game -CharacterModel runner
     Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=runner')) 'Runner rollback failed'
+    & $Installer -GamePath $Game -CharacterModel larisa
+    Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=larisa')) 'Larisa selection missing'
+    & $Installer -GamePath $Game
+    Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=larisa')) 'Reinstall reset Larisa'
+    & $Installer -GamePath $Game -CharacterModel rafik
+    Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=rafik')) 'Rafik selection missing'
+    & $Installer -GamePath $Game
+    Assert ((Get-Content -LiteralPath $Config -Raw).Contains('CharacterModel=rafik')) 'Reinstall reset Rafik'
+    Assert ((Get-FileHash -LiteralPath $Profile).Hash -eq $ProfileHash) 'Reinstall reset the saved nickname'
     Assert (Test-Path -LiteralPath (Join-Path $Mods 'AHGhostCoopNative\dlls\main.dll')) 'Native DLL missing'
     foreach ($Extension in @('pdb','map')) {
         Assert (!(Test-Path -LiteralPath (Join-Path $Mods "AHGhostCoopNative\dlls\main.$Extension"))) 'Installer copied development symbols'
     }
+    # Launchers only hand commands to the already running native service.
+    $Start=Join-Path $PackageRoot 'tools/start.ps1'
+    $Rejected=$false
+    try { & $Start -GamePath $Game -Role Host -Transport LAN -Room room } catch {
+        $Rejected=$_.Exception.Message.Contains('Start the game')
+    }
+    Assert $Rejected 'Launcher accepted a stopped native service'
+    $Status=Join-Path $State 'gui_status.tsv'
+    [IO.File]::WriteAllText($Status,'test fixture')
+    & $Start -GamePath $Game -Role Host -Transport LAN -Room room -Name 'Saved nick'
+    $Command=Join-Path $State 'gui_command.tsv'
+    $Fields=[IO.File]::ReadAllText($Command).TrimEnd("`r","`n").Split("`t")
+    Assert ($Fields.Count -eq 7 -and $Fields[0] -eq 'AHGUI1' -and $Fields[3] -eq 'lan_host' -and
+        $Fields[4] -eq 'Saved nick' -and $Fields[5] -eq 'room' -and $Fields[6] -eq '') 'LAN launcher command mismatch'
+    & $Start -GamePath $Game -Role Join -Transport Steam -Lobby 109775242292647873
+    $Fields=[IO.File]::ReadAllText($Command).TrimEnd("`r","`n").Split("`t")
+    Assert ($Fields[3] -eq 'steam_join' -and $Fields[4] -eq '' -and $Fields[6] -eq '109775242292647873') 'Steam launcher command mismatch'
+    $Before=(Get-FileHash -LiteralPath $Command).Hash
+    $Rejected=$false
+    try { & $Start -GamePath $Game -Role Join -Transport Steam -Lobby invalid } catch { $Rejected=$true }
+    Assert ($Rejected -and (Get-FileHash -LiteralPath $Command).Hash -eq $Before) 'Invalid lobby changed the pending command'
+    (Get-Item -LiteralPath $Status).LastWriteTime=(Get-Date).AddSeconds(-10)
+    $Rejected=$false
+    try { & $Start -GamePath $Game -Role Host -Transport LAN -Room room } catch { $Rejected=$true }
+    Assert ($Rejected -and (Get-FileHash -LiteralPath $Command).Hash -eq $Before) 'Stale service accepted a command'
     & $Installer -GamePath $Game -Uninstall
     Assert (!(Test-Path -LiteralPath $NavPak)) 'Navigation pak not removed on uninstall'
     Assert ((Get-Content -LiteralPath (Join-Path $Mods 'mods.txt') -Raw).Contains('AHGhostCoopNative : 0')) 'Uninstall failed'
@@ -97,7 +135,7 @@ try {
     try { & $Installer -GamePath $Game } catch { $Rejected=$_.Exception.Message.Contains('Unsupported UE4SS') }
     Assert $Rejected 'Unknown runtime was accepted'
     Assert ((Get-FileHash -LiteralPath (Join-Path $Win64 'UE4SS.dll')).Hash -eq $UnsupportedHash) 'Unsupported UE4SS was replaced'
-    Write-Host 'Installer tests passed: missing/incomplete external UE4SS rejection, dry run, mod install/update, bridge lock, settings migration, character selection, uninstall, external UE4SS preservation and ABI rejection.'
+    Write-Host 'Installer tests passed: native install/update without Python, launchers, service freshness, nickname/skin preservation, UE4SS validation and uninstall.'
 } finally {
     $Resolved=[IO.Path]::GetFullPath($Temp)
     $Parent=[IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')+'\'

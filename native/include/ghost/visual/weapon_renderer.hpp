@@ -36,7 +36,7 @@ public:
     {
         const auto& pose = visual.procedural.presentation;
         const unsigned wanted = pose && pose->weapon_visible && pose->weapon_id == state.weapon &&
-                                        state.calibrated && state.weapon <= 12
+                                        state.calibrated && supported_weapon(state.weapon)
                                     ? state.weapon
                                     : 0;
         if (wanted != visual.weapon_kind)
@@ -164,6 +164,8 @@ public:
                 transform.rotation[1] = rotation.y;
                 transform.rotation[2] = rotation.z;
                 transform.rotation[3] = rotation.w;
+                const float scale = weapon_visual_scale(visual.weapon_kind);
+                transform.scale[0] = transform.scale[1] = transform.scale[2] = scale;
                 Call move_part(reflection,
                                L"/Script/Engine.SceneComponent:K2_SetRelativeTransform");
                 move_part.set(L"NewTransform", transform)

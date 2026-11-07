@@ -9,6 +9,7 @@
 #include "ghost/visual/visual_state.hpp"
 #include "ghost/visual/visual_resources.hpp"
 #include "ghost/visual/weapon_renderer.hpp"
+#include "ghost/visual/afterimage_renderer.hpp"
 
 namespace ghost
 {
@@ -22,7 +23,9 @@ class Renderer
     ue::Reflection& reflection;
     VisualResources resources{api, reflection};
     WeaponRenderer weapons{api, reflection, resources};
+    AfterimageRenderer afterimages{api, reflection, resources};
     Tags tags{api, reflection};
+    std::optional<std::array<Vec3, 2>> p3_palms;
 
     ue::Object* compatible_asset(std::wstring_view path, const ModelAssets& profile)
     {
@@ -98,7 +101,6 @@ class Renderer
     }
 
 public:
-    CharacterModel model{CharacterModel::Runner};
     float feet_offset = -90.0f;
     float mesh_yaw_offset = 0.0f;
     float story_feet_offset = -90.0f;
@@ -110,13 +112,13 @@ public:
     Renderer(ue::Api& a, ue::Reflection& r) : api(a), reflection(r) {}
     float feet_for(CharacterModel selected) const
     {
-        if (selected == CharacterModel::ProceduralP3)
+        if (procedural_model(selected))
             return procedural_feet_offset;
         return selected == CharacterModel::StoryP3 ? story_feet_offset : feet_offset;
     }
     float yaw_for(CharacterModel selected) const
     {
-        if (selected == CharacterModel::ProceduralP3)
+        if (procedural_model(selected))
             return procedural_mesh_yaw_offset;
         return selected == CharacterModel::StoryP3 ? story_mesh_yaw_offset : mesh_yaw_offset;
     }
@@ -133,6 +135,7 @@ public:
     }
     void remove(Visual& visual)
     {
+        afterimages.remove(visual.afterimages);
         tags.remove(visual.tag);
         if (auto* object = api.weak_get(&visual.actor))
         {
@@ -146,7 +149,7 @@ public:
     {
         remove(visual);
         const auto actual = selected.value_or(
-            visual_motion(model, std::hypot(state.velocity.x, state.velocity.y), false).model);
+            visual_motion(state.skin, std::hypot(state.velocity.x, state.velocity.y), false).model);
         Vec3 position = state.position + Vec3{0, 0, feet_for(actual)};
         ue::Rotation rotation{0, state.yaw + yaw_for(actual), 0};
         auto* actor = api.spawn(world, api.require(L"/Script/Engine.SkeletalMeshActor"), &position,
@@ -163,7 +166,7 @@ public:
             if (!component)
                 throw std::runtime_error("SkeletalMeshComponent missing");
             resources.mobility(component);
-            if (actual == CharacterModel::ProceduralP3)
+            if (procedural_model(actual))
             {
                 // Keep the actor's empty skeletal root as a transform anchor;
                 // the poseable child owns our authored, in-place body pose.
@@ -190,8 +193,42 @@ public:
                                                         : resources.asset(profile.body);
             Call set_mesh(reflection, L"/Script/Engine.SkinnedMeshComponent:SetSkeletalMesh");
             set_mesh.set(L"NewMesh", p3).set(L"bReinitPose", true).run(component);
-            if (actual == CharacterModel::ProceduralP3)
-                visual.procedural.initialize(api, reflection, component);
+            if (actual==CharacterModel::Rafik)
+            {
+                constexpr std::array<const wchar_t*,2> materials{
+                    L"/Game/Development/Characters/Raf/MI_Rafik_Vitals.MI_Rafik_Vitals",
+                    L"/Game/Development/Characters/Raf/Rafik_A/MI_UL_Rafik_A.MI_UL_Rafik_A"};
+                for (int slot=0;slot<2;++slot)
+                {
+                    Call material(reflection,L"/Script/Engine.PrimitiveComponent:SetMaterial");
+                    material.set(L"ElementIndex",slot).set(L"Material",resources.asset(materials[slot])).run(component);
+                }
+            }
+            if (procedural_model(actual))
+            {
+                visual.procedural.initialize(api, reflection, component, actual);
+                if (actual == CharacterModel::ProceduralP3)
+                    p3_palms = {visual.procedural.hands[0].rig->grip_center(),
+                                visual.procedural.hands[1].rig->grip_center()};
+                else
+                {
+                    if (!p3_palms)
+                    {
+                        Visual reference;
+                        try
+                        {
+                            create(reference, world, state, CharacterModel::ProceduralP3);
+                            remove(reference);
+                        }
+                        catch (...)
+                        {
+                            remove(reference);
+                            throw;
+                        }
+                    }
+                    visual.procedural.source_palms = p3_palms;
+                }
+            }
             else
                 animation(visual, false);
             assemble(visual, actor, component, profile);
@@ -207,10 +244,10 @@ public:
     void update(Visual& visual, const State& state, Vec3 viewer, ue::Object* controller, double now)
     {
         auto* actor = api.weak_get(&visual.actor);
-        if (!visual.ready || !actor)
+        if (!visual.ready || !actor || !api.weak_get(&visual.component))
             throw std::runtime_error("visual expired");
         const float speed = std::hypot(state.velocity.x, state.velocity.y);
-        const auto motion = visual_motion(model, speed, visual.running);
+        const auto motion = visual_motion(state.skin, speed, visual.running);
         if (motion.model != visual.model)
         {
             auto* world = api.get_world(actor);
@@ -237,7 +274,7 @@ public:
         tags.world(visual.tag, controller, position + Vec3{0, 0, name_height}, state.name,
                    length(state.position - viewer));
         const bool moving = motion.moving;
-        if (visual.model == CharacterModel::ProceduralP3)
+        if (procedural_model(visual.model))
         {
             const float angle = mesh_yaw * 0.017453292519943295f, c = std::cos(angle),
                         s = std::sin(angle);
@@ -297,6 +334,7 @@ public:
             rate.set(L"Rate", std::clamp(speed / 450.0f, 0.4f, 1.8f))
                 .run(api.weak_get(&visual.component));
         }
+        afterimages.update(visual, state, mesh_origin, mesh_yaw, now);
     }
 };
 } // namespace ghost

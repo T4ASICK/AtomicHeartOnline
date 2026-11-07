@@ -11,6 +11,7 @@
 #include <utility>
 #include "ghost/core/protocol.hpp"
 #include "ghost/core/interpolation.hpp"
+#include "ghost/core/retry_backoff.hpp"
 #include "ghost/engine/ue4ss_abi.hpp"
 #include "ghost/visual/ghost_visual.hpp"
 #include "ghost/engine/game_tick.hpp"
@@ -73,13 +74,15 @@ class GhostMod final : public RC::CppUserModBase
     ghost::Teleporter teleporter{api, reflection};
     ghost::ModMenu menu{api, reflection};
     GameTickHook game_tick;
-    ghost::platform::MenuServiceProcess menu_service;
     ghost::platform::SteamOverlay steam_overlay;
+    ghost::platform::NativeMenuService menu_service{steam_overlay};
     std::string renderer_startup;
     fs::path mod_dir, state_dir, log_path, game_dir;
     std::atomic_bool initialized{false}, faulted{false};
     std::atomic_flag ticking = ATOMIC_FLAG_INIT;
     std::atomic<unsigned> commands{};
+    ghost::CharacterModel selected_skin{ghost::CharacterModel::ProceduralP3};
+    std::atomic<int> skin_to_save{-1};
     std::atomic<double> teleport_requested{};
     std::atomic<DWORD> game_thread{};
     std::atomic<ULONGLONG> tick_heartbeat{};
@@ -91,8 +94,10 @@ class GhostMod final : public RC::CppUserModBase
     ghost::RosterFeed incoming;
     std::string outgoing, status = "waiting for a game-thread tick", last_logged;
     std::uint64_t outgoing_revision{}, written_revision{};
-    std::string gui_status = "Starting lobby service", gui_command, teleport_peer;
-    std::uint64_t gui_lobby{}, gui_seq{}, gui_revision{}, gui_written{};
+    std::string gui_command, teleport_peer;
+    ghost::MenuSession gui_session;
+    double gui_seen{};
+    std::uint64_t gui_seq{}, gui_revision{}, gui_written{};
     std::string command_session;
     std::uint64_t command_seq{};
     double last_io{}, last_status_io{}, last_command{};
@@ -107,7 +112,8 @@ class GhostMod final : public RC::CppUserModBase
         ghost::Visual visual;
         ghost::Track track;
         std::string session;
-        bool failed{};
+        ghost::RetryBackoff visual_retry;
+        std::string visual_error;
     };
     std::map<std::string, Remote> remotes;
     bool online_enabled{true};
@@ -282,6 +288,7 @@ class GhostMod final : public RC::CppUserModBase
         result.session = instance + "-" + std::to_string(world_generation);
         result.seq = ++sample_seq;
         result.world = world_key;
+        result.skin = selected_skin;
         result.position = position.get<Vec3>();
         if (auto* capsule = api.object_property(pawn, L"CapsuleComponent"))
         {
@@ -363,20 +370,18 @@ class GhostMod final : public RC::CppUserModBase
             if (control & MenuToggle)
                 menu.toggle(controller);
             ghost::Roster menu_roster;
-            std::string connection;
-            std::uint64_t lobby{};
+            ghost::MenuSession session;
+            bool service_ready{};
             {
                 std::scoped_lock lock(exchange_mutex);
                 if (now - incoming.heartbeat < 2.0)
                     menu_roster = incoming.roster;
-                connection = gui_status;
-                lobby = gui_lobby;
+                session=gui_session;
+                service_ready=session.revision && now-gui_seen<(session.phase=="connecting" ? 35 : 3);
             }
-            if (lobby)
-                connection += " | Lobby " + std::to_string(lobby);
-            const std::string caption = connection +
-                                        (now < action_until ? "\n" + action_message : "");
-            const int request = menu.update(caption, menu_roster, world_key, now);
+            const auto lobby=session.lobby;
+            const int request=menu.update(session,service_ready,menu_roster,world_key,now,
+                                          selected_skin,online_enabled,now<action_until ? action_message : "");
             if (!menu.network_command.empty())
             {
                 std::scoped_lock lock(exchange_mutex);
@@ -388,9 +393,10 @@ class GhostMod final : public RC::CppUserModBase
             {
                 try
                 {
-                    steam_overlay.open(mod_dir / L"bridge/runtime/steam/ahg_steam_api64.dll", lobby);
+                    steam_overlay.open(mod_dir / L"bridge/runtime/steam/ahg_steam_api64.dll",
+                                       lobby);
                     menu.close();
-                    action_message = "Steam invitation dialog requested";
+                    action_message = "Открыто приглашение Steam";
                 }
                 catch (const std::exception& error)
                 {
@@ -401,6 +407,28 @@ class GhostMod final : public RC::CppUserModBase
             }
             switch (request)
             {
+            case 8:
+            case 9:
+            case 10:
+            {
+                const auto chosen = request == 10 ? ghost::CharacterModel::Rafik
+                                    : request == 9 ? ghost::CharacterModel::Larisa
+                                                 : ghost::CharacterModel::ProceduralP3;
+                if (chosen == selected_skin)
+                    break;
+                ghost::Visual check;
+                auto candidate = local;
+                candidate.skin = chosen;
+                renderer.create(check, world, candidate);
+                renderer.remove(check);
+                selected_skin = chosen;
+                local.skin = chosen;
+                skin_to_save.store(static_cast<int>(chosen));
+                last_publish = 0;
+                action_message = "Облик выбран. Изменение увидят все участники.";
+                action_until = now + 5;
+                break;
+            }
             case 5:
                 control |= OnlineToggle;
                 break;
@@ -430,7 +458,7 @@ class GhostMod final : public RC::CppUserModBase
         {
             online_enabled = !online_enabled;
             for (auto& [id, remote] : remotes)
-                remote.failed = false;
+                remote.visual_retry.reset();
         }
 
         ghost::Roster roster;
@@ -460,7 +488,8 @@ class GhostMod final : public RC::CppUserModBase
                     renderer.remove(remote.visual);
                     remote.track.clear();
                     remote.session = session;
-                    remote.failed = false;
+                    remote.visual_retry.reset();
+                    remote.visual_error.clear();
                 }
                 remote.track.push(state, state.received_at);
             }
@@ -492,8 +521,7 @@ class GhostMod final : public RC::CppUserModBase
                             if (!target || ghost::length(candidate->position - local.position) <
                                                ghost::length(target->position - local.position))
                                 target = *candidate;
-                if (teleporter.attempt(pawn, controller, target, local, now,
-                                       action_message))
+                if (teleporter.attempt(pawn, controller, target, local, now, action_message))
                 {
                     local = sample(controller, pawn);
                     last_publish = 0;
@@ -511,7 +539,7 @@ class GhostMod final : public RC::CppUserModBase
             last_publish = now;
             std::ostringstream line;
             line.imbue(std::locale::classic());
-            line << std::fixed << std::setprecision(3) << "AHG3\t" << local.session << '\t'
+            line << std::fixed << std::setprecision(3) << "AHG6\t" << local.session << '\t'
                  << local.seq << '\t' << world_key << '\t' << local.position.x << '\t'
                  << local.position.y << '\t' << local.position.z << '\t' << local.yaw << '\t'
                  << local.velocity.x << '\t' << local.velocity.y << '\t' << local.velocity.z << '\t'
@@ -520,38 +548,52 @@ class GhostMod final : public RC::CppUserModBase
                  << local.combat.action << '\t' << static_cast<int>(local.combat.calibrated);
             for (float grip_value : local.combat.grip)
                 line << '\t' << grip_value;
-            line << '\n';
+            line << '\t' << ghost::character_model_name(local.skin) << '\n';
             publish(line.str());
         }
         std::size_t visible{};
         std::string visual_errors;
         for (auto& [id, peer] : remotes)
         {
-            if (peer.failed)
-                continue;
-            try
+            if (peer.visual_retry.ready(now))
             {
-                auto remote = peer.track.evaluate(now);
-                if (remote && ghost::length(remote->position - local.position) < 100000)
-                    render(peer.visual, world, *remote, local.position, controller);
-                else
+                try
+                {
+                    auto remote = peer.track.evaluate(now);
+                    if (remote && ghost::length(remote->position - local.position) < 100000)
+                    {
+                        render(peer.visual, world, *remote, local.position, controller);
+                        if (!peer.visual_error.empty())
+                            std::ofstream(log_path, std::ios::app)
+                                << now << " visual recovered for " << id << '\n';
+                        peer.visual_retry.reset();
+                        peer.visual_error.clear();
+                    }
+                    else
+                        renderer.remove(peer.visual);
+                }
+                catch (const std::exception& error)
+                {
                     renderer.remove(peer.visual);
-                visible += peer.visual.ready ? 1 : 0;
-                if (!peer.visual.weapon_error.empty())
-                    visual_errors += "; weapon_error[" + id + "]=" + peer.visual.weapon_error;
+                    peer.visual_retry.failed(now);
+                    peer.visual_error = error.what();
+                    action_message = "visual recovery for " + id + ": " + peer.visual_error +
+                                     "; automatic retry scheduled";
+                    action_until = now + 8;
+                    std::ofstream(log_path, std::ios::app) << now << ' ' << action_message << '\n';
+                }
             }
-            catch (const std::exception& error)
-            {
-                renderer.remove(peer.visual);
-                peer.failed = true;
-                action_message = "visual disabled for " + id + ": " + error.what() +
-                                 "; toggle online visibility to retry";
-                action_until = now + 8;
-            }
+            visible += peer.visual.ready ? 1 : 0;
+            if (!peer.visual_error.empty())
+                visual_errors += "; visual_retry[" + id + "]=" + peer.visual_error;
+            if (!peer.visual.weapon_error.empty())
+                visual_errors += "; weapon_error[" + id + "]=" + peer.visual.weapon_error;
+            if (!peer.visual.afterimages.error.empty())
+                visual_errors += "; afterimage_error[" + id + "]=" + peer.visual.afterimages.error;
         }
         std::string message = "game ready; online=" + std::to_string(online_enabled) +
                               "; remote=" + std::to_string(visible) + "; capacity=8";
-        message += "; model=" + std::string(ghost::model_assets(renderer.model).name);
+        message += "; model=" + std::string(ghost::character_model_name(selected_skin));
         message += "; local_weapon=" + std::to_string(local.combat.weapon) +
                    "; grip=" + std::to_string(local.combat.calibrated);
         if (!combat_sampler.calibration_error.empty())
@@ -597,7 +639,7 @@ public:
     GhostMod()
     {
         ModName = L"AHGhostCoopNative";
-        ModVersion = L"0.10.6-preview";
+        ModVersion = L"0.12.0";
         ModDescription = L"Eight-player LAN and Steam ghosts";
         ModAuthors = L"tchas";
         ModIntendedSDKVersion = L"3.0.1";
@@ -608,12 +650,13 @@ public:
         try
         {
             std::wstring path(32768, L'\0');
-            const DWORD count = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+            const DWORD count =
+                GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
             if (!count || count == path.size())
                 throw std::runtime_error("game executable path unavailable");
             path.resize(count);
             steam_overlay.initialize(fs::path(path).parent_path() /
-                L"Mods/AHGhostCoop/bridge/runtime/steam/ahg_steam_api64.dll");
+                                     L"Mods/AHGhostCoop/bridge/runtime/steam/ahg_steam_api64.dll");
             renderer_startup = "Early Spacewar SDK initialized under a distinct DLL name; AppID " +
                                std::to_string(steam_overlay.application_id());
         }
@@ -638,20 +681,22 @@ public:
             log_path = win64 / L"Mods" / L"AHGhostCoopNative" / L"native.log";
             fs::create_directories(state_dir);
             fs::create_directories(log_path.parent_path());
-            std::ofstream(log_path) << "AHGhostCoopNative 0.10.6-preview: concrete GameEngine "
-                                       "post-tick, protocol AHG3\n";
+            std::ofstream(log_path) << "AHGhostCoopNative 0.12.0: concrete GameEngine "
+                                       "post-tick, protocol AHG6\n";
             std::ofstream(log_path, std::ios::app) << renderer_startup << '\n';
             try
             {
                 steam_overlay.initialize(mod_dir / L"bridge/runtime/steam/ahg_steam_api64.dll");
                 std::ofstream(log_path, std::ios::app)
-                    << "Real Steam UI context: AppID " << steam_overlay.application_id() << "; Overlay "
+                    << "Real Steam UI context: AppID " << steam_overlay.application_id()
+                    << "; Overlay "
                     << (steam_overlay.attached() ? "attached" : "waiting for renderer") << '\n';
             }
             catch (const std::exception& error)
             {
                 // Steam is optional; LAN and the local menu must still initialize.
-                std::ofstream(log_path, std::ios::app) << "Steam Overlay startup: " << error.what() << '\n';
+                std::ofstream(log_path, std::ios::app)
+                    << "Steam Overlay startup: " << error.what() << '\n';
             }
             write_atomic(state_dir / L"local.tsv", "");
             DeleteFileW((state_dir / L"native_command.txt").c_str());
@@ -678,9 +723,9 @@ public:
                                      (mod_dir / L"settings.ini").c_str());
             auto model = ghost::character_model(ue::utf8(model_name));
             if (!model)
-                throw std::runtime_error(
-                    "unknown Visual.CharacterModel (use runner, story_p3 or procedural_p3)");
-            renderer.model = *model;
+                throw std::runtime_error("unknown Visual.CharacterModel (use runner, story_p3, "
+                                         "procedural_p3, larisa or rafik)");
+            selected_skin = *model;
             renderer.feet_offset = setting(L"FeetOffset", -90);
             renderer.mesh_yaw_offset = setting(L"MeshYawOffset", 0);
             renderer.story_feet_offset = setting(L"StoryFeetOffset", -90);
@@ -714,6 +759,20 @@ public:
         if (now - last_io < 0.025)
             return;
         last_io = now;
+        const int save_skin = skin_to_save.exchange(-1);
+        if (save_skin >= 0)
+        {
+            const auto name = ue::wide(std::string(
+                ghost::character_model_name(static_cast<ghost::CharacterModel>(save_skin))));
+            if (!WritePrivateProfileStringW(L"Visual", L"CharacterModel", name.c_str(),
+                                            (mod_dir / L"settings.ini").c_str()))
+            {
+                int idle = -1;
+                skin_to_save.compare_exchange_strong(idle, save_skin);
+                set_status("skin selected, but settings.ini could not be saved");
+            }
+        }
+
         try
         {
             if (initialized.load())
@@ -722,21 +781,22 @@ public:
         catch (const std::exception& error)
         {
             std::scoped_lock lock(exchange_mutex);
-            gui_status = error.what();
+            gui_session.notice = std::string("Сервис подключения: ")+error.what();
         }
         poll_command(now);
         if (const auto invited = steam_overlay.poll_invitation())
         {
             std::scoped_lock lock(exchange_mutex);
             gui_command = "AHGUI1\t" + instance + "\t" + std::to_string(++gui_seq) +
-                          "\tsteam_join\t\t\t" + std::to_string(invited) + "\n";
+                          "\tsteam_invite\t\t\t" + std::to_string(invited) + "\n";
             ++gui_revision;
         }
         if (now - last_overlay_check >= 1.0)
         {
             last_overlay_check = now;
-            const std::string report = "AppID=" + std::to_string(steam_overlay.application_id()) +
-                                       "; Overlay=" + (steam_overlay.attached() ? "enabled" : "unavailable");
+            const std::string report =
+                "AppID=" + std::to_string(steam_overlay.application_id()) +
+                "; Overlay=" + (steam_overlay.attached() ? "enabled" : "unavailable");
             write_atomic(state_dir / L"steam_overlay_status.txt", report + "\n");
             if (report != last_overlay_status)
             {
@@ -746,23 +806,15 @@ public:
         }
         std::string data;
         if (read_shared(state_dir / L"gui_status.tsv", data))
-        {
-            auto lines = ghost::split(data, '\n');
-            auto header = ghost::split(lines[0], '\t');
-            std::uint64_t lobby{};
-            if (header.size() == 2 && header[0] == "AHUI1")
+            if (auto session=ghost::parse_menu_session(data))
             {
-                auto parsed = std::from_chars(header[1].data(), header[1].data() + header[1].size(), lobby);
-                if (parsed.ec == std::errc{} && parsed.ptr == header[1].data() + header[1].size())
-                    for (auto line : lines)
-                        if (line.starts_with("S\t") && line.size() <= 2048)
-                        {
-                            std::scoped_lock lock(exchange_mutex);
-                            gui_lobby = lobby;
-                            gui_status = std::string(line.substr(2));
-                        }
+                std::scoped_lock lock(exchange_mutex);
+                if (gui_session.instance!=session->instance || gui_session.revision!=session->revision)
+                {
+                    gui_session=std::move(*session);
+                    gui_seen=now;
+                }
             }
-        }
         if (read_shared(state_dir / L"remote.tsv", data))
             if (auto roster = ghost::parse_roster(data))
             {
@@ -839,17 +891,21 @@ extern "C" __declspec(dllexport) void uninstall_mod(RC::CppUserModBase* mod)
 
 // The standalone Python companion uses the same scoped SDK routing implementation.
 // Loading this DLL alone does not construct GhostMod or access Unreal Engine.
-extern "C" __declspec(dllexport) void* ahg_create_steam_client_route(
-    HMODULE sdk, HMODULE client, const wchar_t* path, char* error, std::uint32_t capacity)
+extern "C" __declspec(dllexport) void* ahg_create_steam_client_route(HMODULE sdk, HMODULE client,
+                                                                     const wchar_t* path,
+                                                                     char* error,
+                                                                     std::uint32_t capacity)
 {
     try
     {
-        if (!path) throw std::runtime_error("Missing real Steam client path");
+        if (!path)
+            throw std::runtime_error("Missing real Steam client path");
         return new ghost::platform::SteamClientRoute(sdk, client, path);
     }
     catch (const std::exception& exception)
     {
-        if (error && capacity) std::snprintf(error, capacity, "%s", exception.what());
+        if (error && capacity)
+            std::snprintf(error, capacity, "%s", exception.what());
         return nullptr;
     }
 }

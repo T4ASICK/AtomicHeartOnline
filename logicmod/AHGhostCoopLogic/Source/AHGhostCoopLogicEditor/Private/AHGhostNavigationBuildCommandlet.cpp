@@ -1,9 +1,13 @@
 #include "AHGhostNavigationBuildCommandlet.h"
+#include "RafikMeshBuild.h"
+#include "Misc/Parse.h"
 #include "AssetRegistryModule.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Components/SizeBox.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/HorizontalBox.h"
@@ -25,14 +29,23 @@
 #include "EdGraphSchema_K2.h"
 #include "K2Node_ComponentBoundEvent.h"
 #include "K2Node_VariableSet.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_IfThenElse.h"
+#include "Kismet/KismetInputLibrary.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
 #include "UObject/UnrealType.h"
 #include "Engine/Font.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "WidgetBlueprint.h"
 #include "Misc/PackageName.h"
+#include "Settings/ProjectPackagingSettings.h"
 #include "UObject/Package.h"
 
 namespace
@@ -44,6 +57,50 @@ bool SaveAsset(UPackage* Package,UObject* Asset)
     const FString File=FPackageName::LongPackageNameToFilename(Package->GetName(),FPackageName::GetAssetPackageExtension());
     return UPackage::SavePackage(Package,Asset,RF_Public|RF_Standalone,*File,GError,nullptr,false,true,SAVE_NoError);
 }
+bool BuildBackKey(UWidgetBlueprint* Widget)
+{
+    auto* Signature=UUserWidget::StaticClass()->FindFunctionByName(TEXT("OnPreviewKeyDown"));
+    auto* Graph=FBlueprintEditorUtils::CreateNewGraph(Widget,TEXT("OnPreviewKeyDown"),UEdGraph::StaticClass(),UEdGraphSchema_K2::StaticClass());
+    if (!Signature || !Graph) return false;
+    FBlueprintEditorUtils::AddFunctionGraph(Widget,Graph,false,UUserWidget::StaticClass());
+    auto* Schema=CastChecked<UEdGraphSchema_K2>(Graph->GetSchema());
+    UK2Node_FunctionEntry* Entry=nullptr; UK2Node_FunctionResult* Result=nullptr;
+    for (auto* Node : Graph->Nodes)
+    {
+        if (auto* Value=Cast<UK2Node_FunctionEntry>(Node)) Entry=Value;
+        if (auto* Value=Cast<UK2Node_FunctionResult>(Node)) Result=Value;
+    }
+    if (!Entry || !Result) return false;
+    Entry->FindPinChecked(UEdGraphSchema_K2::PN_Then)->BreakAllPinLinks();
+    auto Call=[&](UClass* Owner,const TCHAR* Name)
+    {
+        auto* Node=NewObject<UK2Node_CallFunction>(Graph); Graph->AddNode(Node,true,false); Node->CreateNewGuid();
+        Node->SetFromFunction(Owner->FindFunctionByName(Name)); Node->AllocateDefaultPins(); return Node;
+    };
+    auto* GetKey=Call(UKismetInputLibrary::StaticClass(),TEXT("GetKey"));
+    auto* Equals=Call(UKismetInputLibrary::StaticClass(),TEXT("EqualEqual_KeyKey"));
+    Schema->TrySetDefaultValue(*Equals->FindPinChecked(TEXT("B")),TEXT("Escape"));
+    auto* Branch=NewObject<UK2Node_IfThenElse>(Graph); Graph->AddNode(Branch,true,false); Branch->CreateNewGuid(); Branch->AllocateDefaultPins();
+    auto* Set=NewObject<UK2Node_VariableSet>(Graph); Graph->AddNode(Set,true,false); Set->CreateNewGuid();
+    Set->VariableReference.SetSelfMember(TEXT("Request")); Set->AllocateDefaultPins(); Set->FindPinChecked(TEXT("Request"))->DefaultValue=TEXT("1");
+    auto* Handled=Call(UWidgetBlueprintLibrary::StaticClass(),TEXT("Handled"));
+    auto* Unhandled=Call(UWidgetBlueprintLibrary::StaticClass(),TEXT("Unhandled"));
+    auto* Other=NewObject<UK2Node_FunctionResult>(Graph); Graph->AddNode(Other,true,false); Other->CreateNewGuid();
+    Other->FunctionReference=Result->FunctionReference; Other->AllocateDefaultPins();
+    auto Link=[&](UEdGraphPin* A,UEdGraphPin* B) { return Schema->TryCreateConnection(A,B); };
+    auto* KeyEventPin=Entry->FindPin(TEXT("InKeyEvent"));
+    auto* InputPin=GetKey->FindPin(TEXT("Input"));
+    if (!KeyEventPin || !InputPin) return false;
+    return Link(KeyEventPin,InputPin) &&
+        Link(GetKey->GetReturnValuePin(),Equals->FindPinChecked(TEXT("A"))) &&
+        Link(Entry->FindPinChecked(UEdGraphSchema_K2::PN_Then),Branch->GetExecPin()) &&
+        Link(Equals->GetReturnValuePin(),Branch->GetConditionPin()) &&
+        Link(Branch->GetThenPin(),Set->FindPinChecked(UEdGraphSchema_K2::PN_Execute)) &&
+        Link(Set->FindPinChecked(UEdGraphSchema_K2::PN_Then),Result->FindPinChecked(UEdGraphSchema_K2::PN_Execute)) &&
+        Link(Handled->GetReturnValuePin(),Result->FindPinChecked(UEdGraphSchema_K2::PN_ReturnValue)) &&
+        Link(Branch->GetElsePin(),Other->FindPinChecked(UEdGraphSchema_K2::PN_Execute)) &&
+        Link(Unhandled->GetReturnValuePin(),Other->FindPinChecked(UEdGraphSchema_K2::PN_ReturnValue));
+}
 bool BuildMenu()
 {
     UPackage* Package=CreatePackage(TEXT("/Game/Mods/AHGhostCoopNavigation/WBP_GhostMenu"));
@@ -52,72 +109,143 @@ bool BuildMenu()
         UWidgetBlueprint::StaticClass(),UWidgetBlueprintGeneratedClass::StaticClass()));
     FEdGraphPinType Integer; Integer.PinCategory=UEdGraphSchema_K2::PC_Int;
     FBlueprintEditorUtils::AddMemberVariable(Widget,TEXT("Request"),Integer,TEXT("0"));
-    UBorder* Root=Widget->WidgetTree->ConstructWidget<UBorder>();
-    Root->SetBrushColor(FLinearColor(.025f,.035f,.05f,.98f)); Root->SetPadding(FMargin(16));
-    USizeBox* Frame=Widget->WidgetTree->ConstructWidget<USizeBox>();
-    Frame->SetWidthOverride(600); Frame->SetHeightOverride(640); Frame->AddChild(Root);
-    Widget->WidgetTree->RootWidget=Frame;
-    UVerticalBox* Rows=Widget->WidgetTree->ConstructWidget<UVerticalBox>(); Root->AddChild(Rows);
+    auto* Root=Widget->WidgetTree->ConstructWidget<UBorder>();
+    Root->SetBrushColor(FLinearColor(.012f,.012f,.012f,.90f)); Root->SetPadding(FMargin(24));
+    auto* Frame=Widget->WidgetTree->ConstructWidget<USizeBox>();
+    Frame->SetWidthOverride(960); Frame->SetHeightOverride(720); Frame->AddChild(Root);
+    auto* Scale=Widget->WidgetTree->ConstructWidget<UScaleBox>();
+    Scale->SetStretch(EStretch::ScaleToFit); Scale->SetStretchDirection(EStretchDirection::Both);
+    Scale->AddChild(Frame); Widget->WidgetTree->RootWidget=Scale;
+    auto* Rows=Widget->WidgetTree->ConstructWidget<UVerticalBox>(); Root->AddChild(Rows);
+    auto* Body=Widget->WidgetTree->ConstructWidget<UVerticalBox>();
     UObject* Font=LoadObject<UFont>(nullptr,TEXT("/Engine/EngineFonts/Roboto.Roboto"));
     auto Text=[&](const FString& Name,const FString& Label,int32 Size)
     {
-        UTextBlock* Block=Widget->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),FName(*Name));
-        Block->bIsVariable=true; Block->SetFont(FSlateFontInfo(Font,Size,TEXT("Regular")));
-        Block->SetText(FText::FromString(Label)); Block->SetAutoWrapText(true);
-        return Block;
+        auto* Value=Widget->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),FName(*Name));
+        Value->bIsVariable=true; Value->SetFont(FSlateFontInfo(Font,Size,TEXT("Regular")));
+        Value->SetText(FText::FromString(Label)); Value->SetAutoWrapText(true);
+        Value->SetColorAndOpacity(FSlateColor(FLinearColor(.82f,.80f,.74f,1))); return Value;
     };
-    Rows->AddChildToVerticalBox(Text(TEXT("Title"),TEXT("AH Ghost Co-op · 8 игроков"),24))->SetPadding(FMargin(0,0,0,6));
-    USizeBox* StatusBox=Widget->WidgetTree->ConstructWidget<USizeBox>();
-    StatusBox->SetHeightOverride(56); StatusBox->SetClipping(EWidgetClipping::ClipToBounds);
-    StatusBox->AddChild(Text(TEXT("StatusText"),TEXT("Steam: 1/8 · создайте лобби или примите приглашение"),14));
-    Rows->AddChildToVerticalBox(StatusBox);
+    auto Box=[&](const FString& Name,UWidget* Child,float Height)
+    {
+        auto* Value=Widget->WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(),FName(*Name));
+        Value->bIsVariable=true; Value->SetMinDesiredHeight(Height); Value->AddChild(Child);
+        return Value;
+    };
+    auto Panel=[&](const TCHAR* Name)
+    {
+        auto* Value=Widget->WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),Name);
+        Value->bIsVariable=true; Body->AddChildToVerticalBox(Value); return Value;
+    };
     TArray<UButton*> Buttons; TArray<int32> ActionIds;
     auto Button=[&](const FString& Name,const FString& Label,int32 Action)
     {
         auto* Value=Widget->WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),FName(*Name));
-        Value->bIsVariable=true; Value->SetBackgroundColor(FLinearColor(.10f,.18f,.23f,1));
-        auto* Caption=Text(Action>=100 ? FString::Printf(TEXT("ItemLabel%d"),Action-100) : TEXT("Label")+Name,Label,16);
+        Value->bIsVariable=true;
+        auto Style=Value->WidgetStyle;
+        FSlateBrush Brush; Brush.DrawAs=ESlateBrushDrawType::Box; Brush.TintColor=FSlateColor(FLinearColor::White);
+        Style.SetNormal(Brush); Style.SetHovered(Brush); Style.SetPressed(Brush);
+        Style.Hovered.TintColor=FSlateColor(FLinearColor(1.5f,.32f,.24f,1));
+        Style.Pressed.TintColor=FSlateColor(FLinearColor(.7f,.1f,.08f,1));
+        Style.NormalPadding=FMargin(0); Style.PressedPadding=FMargin(0);
+        Value->SetStyle(Style); Value->SetBackgroundColor(FLinearColor(.025f,.025f,.025f,1));
+        auto* Caption=Text(Action>=200 ? FString::Printf(TEXT("TeleportLabel%d"),Action-200) : TEXT("Label")+Name,Label,18);
         Caption->SetAutoWrapText(false); Caption->SetJustification(ETextJustify::Center);
         auto* Slot=CastChecked<UButtonSlot>(Value->AddChild(Caption));
-        Slot->SetHorizontalAlignment(HAlign_Fill); Slot->SetVerticalAlignment(VAlign_Center); Slot->SetPadding(FMargin(8,3));
+        Slot->SetHorizontalAlignment(HAlign_Fill); Slot->SetVerticalAlignment(VAlign_Center); Slot->SetPadding(FMargin(8,4));
         Buttons.Add(Value); ActionIds.Add(Action); return Value;
     };
-    UHorizontalBox* Tabs=Widget->WidgetTree->ConstructWidget<UHorizontalBox>();
-    const TCHAR* TabLabels[]={TEXT("Steam"),TEXT("LAN"),TEXT("Телепортация")};
+    auto Action=[&](int32 Id,const TCHAR* Label,float Height=40.f)
+    {
+        return Box(FString::Printf(TEXT("ActionRow%d"),Id),Button(FString::Printf(TEXT("Action%d"),Id),Label,Id),Height);
+    };
+    auto Add=[&](UVerticalBox* Parent,UWidget* Child,float Bottom=2.f)
+    { Parent->AddChildToVerticalBox(Child)->SetPadding(FMargin(0,0,0,Bottom)); };
+    auto Pair=[&](UVerticalBox* Parent,const TCHAR* Name,int32 First,const TCHAR* A,const TCHAR* B)
+    {
+        auto* PairRow=Widget->WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),Name);
+        PairRow->bIsVariable=true;
+        for (int32 Index=0;Index<2;++Index)
+        {
+            auto* Slot=PairRow->AddChildToHorizontalBox(Action(First+Index,Index ? B : A,40));
+            Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); Slot->SetPadding(FMargin(Index ? 2 : 0,0,Index ? 0 : 2,0));
+        }
+        Add(Parent,PairRow,4);
+    };
+    Add(Rows,Text(TEXT("Title"),TEXT("МУЛЬТИПЛЕЕР"),26),4);
+    Add(Rows,Box(TEXT("StatusBox"),Text(TEXT("StatusText"),TEXT("Нет подключения"),14),26),0);
+    auto* Notice=Text(TEXT("NoticeText"),TEXT(""),12);
+    Notice->SetColorAndOpacity(FSlateColor(FLinearColor(1,.48f,.36f,1)));
+    Add(Rows,Box(TEXT("NoticeBox"),Notice,36),0);
+    auto* Tabs=Widget->WidgetTree->ConstructWidget<UHorizontalBox>();
+    const TCHAR* TabLabels[]={TEXT("Сессия"),TEXT("Игроки"),TEXT("Кастомизация")};
     for (int32 Index=0;Index<3;++Index)
     {
-        auto* Slot=Tabs->AddChildToHorizontalBox(Button(FString::Printf(TEXT("Action%d"),21+Index),TabLabels[Index],21+Index));
+        auto* Slot=Tabs->AddChildToHorizontalBox(Action(21+Index,TabLabels[Index],42));
         Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); Slot->SetPadding(FMargin(2,0));
     }
-    USizeBox* TabFrame=Widget->WidgetTree->ConstructWidget<USizeBox>(); TabFrame->SetHeightOverride(36); TabFrame->AddChild(Tabs);
-    Rows->AddChildToVerticalBox(TabFrame)->SetPadding(FMargin(0,3));
-    Rows->AddChildToVerticalBox(Text(TEXT("PageTitle"),TEXT("Steam Spacewar"),18))->SetPadding(FMargin(0,3));
-    auto* Inputs=Widget->WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("Inputs"));
-    Inputs->bIsVariable=true; Rows->AddChildToVerticalBox(Inputs);
-    const TCHAR* InputNames[]={TEXT("NameInput"),TEXT("RoomInput"),TEXT("AddressInput")};
-    const TCHAR* Hints[]={TEXT("Ваше имя"),TEXT("Код комнаты (необязательно для Steam)"),TEXT("ID лобби Steam / адрес LAN-сервера")};
-    for (int32 Index=0;Index<3;++Index)
+    Add(Rows,Tabs,4); Add(Rows,Text(TEXT("PageTitle"),TEXT("СЕССИЯ"),18),4);
+    auto* Scroll=Widget->WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(),TEXT("ContentScroll"));
+    Scroll->bIsVariable=true; Scroll->SetAllowOverscroll(false); Scroll->SetAlwaysShowScrollbar(false);
+    Scroll->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
+    Scroll->SetScrollbarThickness(FVector2D(5,5)); Scroll->AddChild(Body);
+    Rows->AddChildToVerticalBox(Scroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    auto Field=[&](UVerticalBox* Parent,const TCHAR* Name,const TCHAR* Caption,const TCHAR* Hint)
     {
-        auto* Input=Widget->WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(),InputNames[Index]);
-        Input->bIsVariable=true; Input->WidgetStyle.SetFont(FSlateFontInfo(Font,15,TEXT("Regular")));
-        Input->SetHintText(FText::FromString(Hints[Index]));
-        if (!Index) Input->SetText(FText::FromString(TEXT("Player")));
-        auto* Box=Widget->WidgetTree->ConstructWidget<USizeBox>(); Box->SetHeightOverride(32); Box->AddChild(Input);
-        Inputs->AddChildToVerticalBox(Box)->SetPadding(FMargin(0,1));
-    }
-    const TCHAR* Labels[]={TEXT("Создать лобби"),TEXT("Подключиться по ID лобби"),
-        TEXT("Пригласить друга — Steam Overlay"),TEXT("Покинуть лобби"),TEXT("Показать / скрыть игроков"),TEXT(""),TEXT("")};
+        auto* Input=Widget->WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(),FName(*(FString(Name)+TEXT("Input"))));
+        Input->bIsVariable=true; Input->WidgetStyle.SetFont(FSlateFontInfo(Font,18,TEXT("Regular")));
+        Input->WidgetStyle.SetPadding(FMargin(10,5));
+        Input->WidgetStyle.SetForegroundColor(FSlateColor(FLinearColor(.82f,.80f,.74f,1)));
+        FSlateBrush Brush; Brush.DrawAs=ESlateBrushDrawType::Box; Brush.TintColor=FSlateColor(FLinearColor(.025f,.025f,.025f,.85f));
+        Input->WidgetStyle.SetBackgroundImageNormal(Brush); Input->WidgetStyle.SetBackgroundImageHovered(Brush);
+        Input->WidgetStyle.SetBackgroundImageFocused(Brush); Input->SetHintText(FText::FromString(Hint));
+        auto* Content=Widget->WidgetTree->ConstructWidget<UVerticalBox>();
+        Content->AddChildToVerticalBox(Text(FString(Name)+TEXT("Caption"),Caption,12));
+        Content->AddChildToVerticalBox(Box(FString(Name)+TEXT("Field"),Input,40));
+        Add(Parent,Box(FString(Name)+TEXT("Row"),Content,62),4);
+    };
+    auto* Session=Panel(TEXT("SessionPanel"));
+    Pair(Session,TEXT("ModeRow"),31,TEXT("Steam"),TEXT("LAN"));
+    Pair(Session,TEXT("IntentRow"),33,TEXT("Создать"),TEXT("Подключиться"));
+    Add(Session,Box(TEXT("SessionDetailBox"),Text(TEXT("SessionDetail"),TEXT("Создайте лобби, затем пригласите друга через Steam."),14),64),4);
+    Field(Session,TEXT("SteamAddress"),TEXT("ID лобби друга"),TEXT("Например: 109775240000000000"));
+    Field(Session,TEXT("LanAddress"),TEXT("Адрес хоста"),TEXT("Например: 192.168.1.10:47777"));
+    Field(Session,TEXT("LanRoom"),TEXT("Код комнаты · одинаковый у всех участников"),TEXT("От 4 до 128 символов"));
+    Add(Session,Action(35,TEXT("+ Код комнаты (необязательно)"),40));
+    Field(Session,TEXT("SteamRoom"),TEXT("Код комнаты Steam · необязательно"),TEXT("Можно оставить пустым"));
+    Add(Session,Action(36,TEXT("СОЗДАТЬ ЛОББИ")));
+    Add(Session,Action(37,TEXT("Пригласить друга через Steam")));
+    Add(Session,Action(38,TEXT("Скопировать ID лобби")));
+    Add(Session,Action(39,TEXT("Покинуть сессию")));
+    auto* Players=Panel(TEXT("PlayersPanel"));
+    Add(Players,Box(TEXT("PlayersHintBox"),Text(TEXT("PlayersHint"),TEXT("Нажмите «Телепортироваться» справа от нужного напарника."),12),28),0);
+    Add(Players,Action(41,TEXT("Показывать напарников: ВКЛ"),40));
     for (int32 Index=0;Index<7;++Index)
     {
-        auto* Box=Widget->WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(),*FString::Printf(TEXT("ItemRow%d"),Index));
-        Box->bIsVariable=true; Box->SetHeightOverride(36);
-        Box->AddChild(Button(FString::Printf(TEXT("Item%d"),Index),Labels[Index],100+Index));
-        if (Index>=5) Box->SetVisibility(ESlateVisibility::Collapsed);
-        Rows->AddChildToVerticalBox(Box)->SetPadding(FMargin(0,1));
+        auto* Row=Widget->WidgetTree->ConstructWidget<UHorizontalBox>();
+        auto* Caption=Text(FString::Printf(TEXT("ItemLabel%d"),Index),TEXT(""),18);
+        Caption->SetAutoWrapText(false);
+        Caption->SetClipping(EWidgetClipping::ClipToBounds);
+        auto* NameSlot=Row->AddChildToHorizontalBox(Caption);
+        NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); NameSlot->SetVerticalAlignment(VAlign_Center);
+        NameSlot->SetPadding(FMargin(8,0));
+        auto* Teleport=Button(FString::Printf(TEXT("Teleport%d"),Index),TEXT("Телепортироваться"),200+Index);
+        auto* ActionBox=Box(FString::Printf(TEXT("TeleportBox%d"),Index),Teleport,40); ActionBox->SetMinDesiredWidth(244);
+        Row->AddChildToHorizontalBox(ActionBox);
+        Add(Players,Box(FString::Printf(TEXT("ItemRow%d"),Index),Row,40));
     }
-    auto* Close=Widget->WidgetTree->ConstructWidget<USizeBox>(); Close->SetHeightOverride(36);
-    Close->AddChild(Button(TEXT("Action1"),TEXT("Закрыть меню · Home"),1));
-    Rows->AddChildToVerticalBox(Close)->SetPadding(FMargin(0,4,0,0));
+    Add(Players,Box(TEXT("PlayersDetailBox"),Text(TEXT("PlayersDetail"),TEXT(""),12),36),0);
+    auto* Custom=Panel(TEXT("CustomizationPanel"));
+    Field(Custom,TEXT("Name"),TEXT("Ник · 1–24 символа"),TEXT("Ваш ник для других игроков"));
+    Add(Custom,Action(40,TEXT("Сохранить ник")));
+    Add(Custom,Box(TEXT("NameNoticeBox"),Text(TEXT("NameNotice"),TEXT("Ник изменится у всех участников после сохранения."),12),30),12);
+    Add(Custom,Text(TEXT("SkinTitle"),TEXT("ОБЛИК"),18),4);
+    Add(Custom,Action(51,TEXT("П-3"))); Add(Custom,Action(52,TEXT("Лариса"))); Add(Custom,Action(53,TEXT("Рафик")));
+    Add(Custom,Box(TEXT("SkinHintBox"),Text(TEXT("SkinHint"),TEXT("Облик сохраняется автоматически и виден другим игрокам."),12),36),0);
+    Rows->AddChildToVerticalBox(Action(1,TEXT("ЗАКРЫТЬ МЕНЮ   /   HOME"),42))->SetPadding(FMargin(0,8,0,0));
+    for (const TCHAR* Name : {TEXT("SteamAddressRow"),TEXT("LanAddressRow"),TEXT("LanRoomRow"),TEXT("SteamRoomRow"),
+         TEXT("ActionRow37"),TEXT("ActionRow38"),TEXT("ActionRow39"),TEXT("PlayersPanel"),TEXT("CustomizationPanel")})
+        Widget->WidgetTree->FindWidget(Name)->SetVisibility(ESlateVisibility::Collapsed);
     FKismetEditorUtilities::CompileBlueprint(Widget);
     UEdGraph* Graph=FBlueprintEditorUtils::FindEventGraph(Widget);
     if (!Graph) return false;
@@ -128,16 +256,16 @@ bool BuildMenu()
         auto* Delegate=FindFProperty<FMulticastDelegateProperty>(UButton::StaticClass(),TEXT("OnClicked"));
         if (!Property || !Delegate) return false;
         auto* Event=NewObject<UK2Node_ComponentBoundEvent>(Graph);
-        Graph->AddNode(Event,true,false); Event->CreateNewGuid();
-        Event->InitializeComponentBoundEventParams(Property,Delegate); Event->AllocateDefaultPins();
+        Graph->AddNode(Event,true,false); Event->CreateNewGuid(); Event->InitializeComponentBoundEventParams(Property,Delegate); Event->AllocateDefaultPins();
         auto* Set=NewObject<UK2Node_VariableSet>(Graph);
         Graph->AddNode(Set,true,false); Set->CreateNewGuid(); Set->VariableReference.SetSelfMember(TEXT("Request")); Set->AllocateDefaultPins();
         Set->FindPinChecked(TEXT("Request"))->DefaultValue=FString::FromInt(ActionIds[Index]);
         if (!Schema->TryCreateConnection(Event->FindPinChecked(UEdGraphSchema_K2::PN_Then),Set->FindPinChecked(UEdGraphSchema_K2::PN_Execute))) return false;
     }
+    if (!BuildBackKey(Widget)) return false;
     FKismetEditorUtilities::CompileBlueprint(Widget);
     if (Widget->Status==BS_Error) return false;
-    UUserWidget* Instance=NewObject<UUserWidget>(GetTransientPackage(),Widget->GeneratedClass);
+    auto* Instance=NewObject<UUserWidget>(GetTransientPackage(),Widget->GeneratedClass);
     if (!Instance->Initialize()) return false;
     auto* Request=FindFProperty<FIntProperty>(Instance->GetClass(),TEXT("Request"));
     if (!Request) return false;
@@ -148,57 +276,163 @@ bool BuildMenu()
         Request->SetPropertyValue_InContainer(Instance,0); Value->OnClicked.Broadcast();
         if (Request->GetPropertyValue_InContainer(Instance)!=ActionIds[Index]) return false;
     }
-    for (const TCHAR* Name : InputNames)
+    for (const TCHAR* Name : {TEXT("NameInput"),TEXT("SteamRoomInput"),TEXT("SteamAddressInput"),TEXT("LanRoomInput"),TEXT("LanAddressInput")})
         if (!Cast<UEditableTextBox>(Instance->GetWidgetFromName(Name))) return false;
-    FWidgetRenderer Renderer(true);
-    auto SlateWidget=Instance->TakeWidget();
-    auto* Target=Renderer.DrawWidget(SlateWidget,FVector2D(600,640)); FlushRenderingCommands();
-    TArray<FColor> Pixels;
-    if (!Target || !Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels)) return false;
-    TArray<uint8> PNG; FImageUtils::CompressImageArray(600,640,Pixels,PNG);
-    if (!FFileHelper::SaveArrayToFile(PNG,*(FPaths::ProjectSavedDir()/TEXT("GhostMenu-preview.png")))) return false;
-    for (auto* Source : Buttons)
+    Request->SetPropertyValue_InContainer(Instance,0);
+    const auto Back=Instance->OnPreviewKeyDown(FGeometry(),FKeyEvent(EKeys::Escape,FModifierKeysState(),0,false,0,0));
+    if (!Back.NativeReply.IsEventHandled() || Request->GetPropertyValue_InContainer(Instance)!=1) return false;
+    Request->SetPropertyValue_InContainer(Instance,0);
+    const auto Typing=Instance->OnPreviewKeyDown(FGeometry(),FKeyEvent(EKeys::A,FModifierKeysState(),0,false,0,0));
+    if (Typing.NativeReply.IsEventHandled() || Request->GetPropertyValue_InContainer(Instance)!=0) return false;
+    auto Show=[&](const TCHAR* Name,bool Visible)
+    { Instance->GetWidgetFromName(Name)->SetVisibility(Visible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); };
+    auto Label=[&](const TCHAR* Name,const FString& Value)
+    { CastChecked<UTextBlock>(Instance->GetWidgetFromName(Name))->SetText(FText::FromString(Value)); };
+    auto Tint=[&](const TCHAR* Name,bool Selected)
+    { CastChecked<UButton>(Instance->GetWidgetFromName(Name))->SetBackgroundColor(Selected ? FLinearColor(.55f,.025f,.02f,1) : FLinearColor(.025f,.025f,.025f,1)); };
+    FWidgetRenderer Renderer(true); auto SlateWidget=Instance->TakeWidget();
+    auto Render=[&](const TCHAR* File,float PhysicalScale=1.f,float DPI=1.f)
     {
-        auto* Value=Instance->GetWidgetFromName(Source->GetFName());
-        const auto Geometry=Value->GetPaintSpaceGeometry();
-        if (Geometry.GetLocalSize().Y>0 && Geometry.GetAbsolutePosition().Y+Geometry.GetAbsoluteSize().Y>640.5f)
-        { UE_LOG(LogTemp,Error,TEXT("Lobby menu overflow: %s"),*Value->GetName()); return false; }
-    }
-    Instance->GetWidgetFromName(TEXT("Inputs"))->SetVisibility(ESlateVisibility::Collapsed);
-    CastChecked<UTextBlock>(Instance->GetWidgetFromName(TEXT("PageTitle")))->SetText(FText::FromString(TEXT("Телепортация — выберите игрока")));
-    CastChecked<UTextBlock>(Instance->GetWidgetFromName(TEXT("StatusText")))->SetText(FText::FromString(TEXT("Steam: 8/8 · выберите напарника для телепортации")));
+        const int32 Width=FMath::RoundToInt(960*PhysicalScale),Height=FMath::RoundToInt(720*PhysicalScale);
+        const FVector2D DrawSize(Width,Height);
+        auto* Target=Renderer.DrawWidget(SlateWidget,DrawSize);
+        // ScaleBox and wrapped text settle over multiple layout passes.
+        for (int32 Pass=0;Pass<3;++Pass)
+        {
+            Instance->ForceLayoutPrepass(); Renderer.DrawWidget(Target,SlateWidget,DPI,DrawSize,0);
+            FlushRenderingCommands();
+        }
+        TArray<FColor> Pixels; FReadSurfaceDataFlags Flags; Flags.SetLinearToGamma(false);
+        if (!Target || !Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags)) return false;
+        TArray<uint8> PNG; FImageUtils::CompressImageArray(Width,Height,Pixels,PNG);
+        if (!FFileHelper::SaveArrayToFile(PNG,*(FPaths::ProjectSavedDir()/File))) return false;
+        const float FontScale=Instance->GetWidgetFromName(TEXT("Title"))->GetPaintSpaceGeometry().GetAccumulatedLayoutTransform().GetScale();
+        if (!FMath::IsNearlyEqual(FontScale,PhysicalScale,.005f))
+        { UE_LOG(LogTemp,Error,TEXT("Font raster scale mismatch in %s: %.3f vs %.3f"),File,FontScale,PhysicalScale); return false; }
+        auto Visible=[&](UWidget* Value)
+        {
+            for (auto* Node=Value;Node;Node=Node->GetParent())
+                if (Node->GetVisibility()==ESlateVisibility::Collapsed) return false;
+            return true;
+        };
+        const auto ScrollGeometry=Instance->GetWidgetFromName(TEXT("ContentScroll"))->GetPaintSpaceGeometry();
+        bool Fits=true;
+        Instance->WidgetTree->ForEachWidget([&](UWidget* Value)
+        {
+            if (!Visible(Value)) return;
+            const auto Geometry=Value->GetPaintSpaceGeometry();
+            bool InScroll=false;
+            for (auto* Node=Value;Node;Node=Node->GetParent()) if (Node->IsA<UScrollBox>()) InScroll=true;
+            const float Top=Geometry.GetAbsolutePosition().Y,Bottom=Top+Geometry.GetAbsoluteSize().Y;
+            if (InScroll && (Top<ScrollGeometry.GetAbsolutePosition().Y ||
+                Bottom>ScrollGeometry.GetAbsolutePosition().Y+ScrollGeometry.GetAbsoluteSize().Y)) return;
+            if (Value->IsA<UTextBlock>() || Value->IsA<UEditableTextBox>() || Value->IsA<UButton>())
+                if (Geometry.GetLocalSize().Y+.5f<Value->GetDesiredSize().Y)
+                { UE_LOG(LogTemp,Error,TEXT("Text height clipped in %s: %s has %.2f, needs %.2f"),File,*Value->GetName(),Geometry.GetLocalSize().Y,Value->GetDesiredSize().Y); Fits=false; }
+            if (!InScroll && Value->IsA<UButton>() && Bottom>Height+.5f)
+            { UE_LOG(LogTemp,Error,TEXT("Fixed menu controls overflow in %s"),File); Fits=false; }
+        });
+        return Fits;
+    };
+    Tint(TEXT("Action21"),true); Tint(TEXT("Action31"),true); Tint(TEXT("Action33"),true);
+    if (!Render(TEXT("GhostMenu-preview.png"))) return false;
+    Show(TEXT("SteamAddressRow"),true); Show(TEXT("SteamRoomRow"),true);
+    Label(TEXT("LabelAction36"),TEXT("ПОДКЛЮЧИТЬСЯ")); Tint(TEXT("Action33"),false); Tint(TEXT("Action34"),true);
+    if (!Render(TEXT("GhostSteamJoin-preview.png"))) return false;
+    Show(TEXT("SteamAddressRow"),false); Show(TEXT("SteamRoomRow"),false); Show(TEXT("ActionRow35"),false);
+    Show(TEXT("LanAddressRow"),true); Show(TEXT("LanRoomRow"),true); Tint(TEXT("Action31"),false); Tint(TEXT("Action32"),true);
+    Label(TEXT("SessionDetail"),TEXT("Введите адрес хоста и общий код комнаты."));
+    if (!Render(TEXT("GhostLanJoin-preview.png"))) return false;
+    Show(TEXT("LanAddressRow"),false); Show(TEXT("LanRoomRow"),false); Show(TEXT("IntentRow"),false); Show(TEXT("ActionRow36"),false);
+    Show(TEXT("ActionRow37"),true); Show(TEXT("ActionRow38"),true); Show(TEXT("ActionRow39"),true);
+    Tint(TEXT("Action31"),true); Tint(TEXT("Action32"),false);
+    Label(TEXT("StatusText"),TEXT("Steam · Подключено · 2/8"));
+    Label(TEXT("SessionDetail"),TEXT("Персонажи напарников: 0/1. Ваш персонаж готов. Ожидание координат напарников.  ID лобби: 109775240000000000"));
+    if (!Render(TEXT("GhostSession-preview.png"))) return false;
+    Show(TEXT("SessionPanel"),false); Show(TEXT("PlayersPanel"),true);
+    Tint(TEXT("Action21"),false); Tint(TEXT("Action22"),true); Label(TEXT("PageTitle"),TEXT("ИГРОКИ"));
+    Label(TEXT("StatusText"),TEXT("Steam · Подключено · 8/8"));
+    Label(TEXT("PlayersDetail"),TEXT("Персонажи напарников: 7/7. Ваш персонаж готов."));
     for (int32 Index=0;Index<7;++Index)
     {
-        Instance->GetWidgetFromName(*FString::Printf(TEXT("ItemRow%d"),Index))->SetVisibility(ESlateVisibility::Visible);
-        CastChecked<UTextBlock>(Instance->GetWidgetFromName(*FString::Printf(TEXT("ItemLabel%d"),Index)))->SetText(
-            FText::FromString(FString::Printf(TEXT("Игрок %d%s"),Index+1,Index==6 ? TEXT(" — другая карта") : TEXT(""))));
-        Instance->GetWidgetFromName(*FString::Printf(TEXT("Item%d"),Index))->SetIsEnabled(Index!=6);
+        Label(*FString::Printf(TEXT("ItemLabel%d"),Index),FString::Printf(TEXT("Игрок %d · %s"),Index+1,Index==6 ? TEXT("другая карта") : TEXT("в игре")));
+        Instance->GetWidgetFromName(*FString::Printf(TEXT("Teleport%d"),Index))->SetIsEnabled(Index!=6);
     }
-    Instance->ForceLayoutPrepass();
-    Target=Renderer.DrawWidget(SlateWidget,FVector2D(600,640)); FlushRenderingCommands();
-    Pixels.Reset(); PNG.Reset();
-    if (!Target || !Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels)) return false;
-    FImageUtils::CompressImageArray(600,640,Pixels,PNG);
-    if (!FFileHelper::SaveArrayToFile(PNG,*(FPaths::ProjectSavedDir()/TEXT("GhostPlayers-preview.png")))) return false;
+    if (!Render(TEXT("GhostPlayers-preview.png"))) return false;
     for (int32 Index=0;Index<7;++Index)
     {
-        const auto Geometry=Instance->GetWidgetFromName(*FString::Printf(TEXT("Item%d"),Index))->GetPaintSpaceGeometry();
-        if (Geometry.GetLocalSize().Y<30 || Geometry.GetAbsolutePosition().Y+Geometry.GetAbsoluteSize().Y>640)
-        { UE_LOG(LogTemp,Error,TEXT("Teleport list overflow: row %d"),Index); return false; }
+        const auto NameGeometry=Instance->GetWidgetFromName(*FString::Printf(TEXT("ItemLabel%d"),Index))->GetPaintSpaceGeometry();
+        const auto ButtonGeometry=Instance->GetWidgetFromName(*FString::Printf(TEXT("Teleport%d"),Index))->GetPaintSpaceGeometry();
+        if (ButtonGeometry.GetAbsolutePosition().X<NameGeometry.GetAbsolutePosition().X+NameGeometry.GetAbsoluteSize().X ||
+            FMath::Abs((ButtonGeometry.GetAbsolutePosition().Y+ButtonGeometry.GetAbsoluteSize().Y*.5f)-
+                       (NameGeometry.GetAbsolutePosition().Y+NameGeometry.GetAbsoluteSize().Y*.5f))>1.f)
+        { UE_LOG(LogTemp,Error,TEXT("Teleport action is not aligned beside player %d"),Index); return false; }
     }
-    UE_LOG(LogTemp,Display,TEXT("Lobby menu self-test: all 11 button events and 3 editable inputs verified; rendered 600x640"));
+    if (!Render(TEXT("GhostPlayers-720p.png"),.85f,1.25f) ||
+        !Render(TEXT("GhostPlayers-1440p.png"),4.f/3.f,1.5f) ||
+        !Render(TEXT("GhostPlayers-4k.png"),1.5f,2.f)) return false;
+    TArray<TPair<UTextBlock*,FSlateFontInfo>> NormalFonts;
+    Instance->WidgetTree->ForEachWidget([&](UWidget* Value)
+    {
+        if (auto* Block=Cast<UTextBlock>(Value))
+        {
+            NormalFonts.Emplace(Block,Block->Font);
+            auto Large=Block->Font; Large.Size=FMath::CeilToInt(Large.Size*1.35f); Block->SetFont(Large);
+        }
+    });
+    Label(TEXT("ItemLabel0"),TEXT("Друфй gypq · в игре"));
+    if (!Render(TEXT("GhostPlayers-font-stress.png"),1.f,1.25f)) return false;
+    CastChecked<UScrollBox>(Instance->GetWidgetFromName(TEXT("ContentScroll")))->ScrollToEnd();
+    if (!Render(TEXT("GhostPlayers-font-stress-end.png"),1.f,1.25f)) return false;
+    CastChecked<UScrollBox>(Instance->GetWidgetFromName(TEXT("ContentScroll")))->ScrollToStart();
+    for (const auto& FontEntry : NormalFonts) FontEntry.Key->SetFont(FontEntry.Value);
+    Show(TEXT("PlayersPanel"),false); Show(TEXT("CustomizationPanel"),true);
+    Tint(TEXT("Action22"),false); Tint(TEXT("Action23"),true); Tint(TEXT("Action53"),true);
+    Label(TEXT("PageTitle"),TEXT("КАСТОМИЗАЦИЯ")); Label(TEXT("NameNotice"),TEXT("Ник сохранён"));
+    CastChecked<UEditableTextBox>(Instance->GetWidgetFromName(TEXT("NameInput")))->SetText(FText::FromString(TEXT("Советский Рафик")));
+    if (!Render(TEXT("GhostCustomization-preview.png"))) return false;
+    UE_LOG(LogTemp,Display,TEXT("Home self-test: %d button events, five independent inputs, layout-scaled glyphs at 720p/1440p/4K and fractional DPI; natural text heights and 35 percent font stress including scroll end"),Buttons.Num());
     return SaveAsset(Package,Widget);
+}
+bool BuildAfterimage()
+{
+    // Atomic Heart's D3D11 translucent pass does not bind the stock UE4.27
+    // material's expected resource table (reported crash: slot 2, RVA 2A34985).
+    // A dithered mask fades in the opaque/base pass instead. Use a new asset
+    // name so a new DLL paired with an old PAK fails closed before any draw.
+    UPackage* Package=CreatePackage(TEXT("/Game/Mods/AHGhostCoopNavigation/M_GhostAfterimageMasked"));
+    UMaterial* Material=NewObject<UMaterial>(Package,TEXT("M_GhostAfterimageMasked"),RF_Public|RF_Standalone);
+    Material->BlendMode=BLEND_Masked;
+    Material->DitherOpacityMask=true;
+    Material->SetShadingModel(MSM_Unlit);
+    Material->bDisableDepthTest=false;
+    Material->bUsedWithSkeletalMesh=true;
+    Material->bUsedWithMorphTargets=true;
+    auto* Tint=NewObject<UMaterialExpressionVectorParameter>(Material);
+    Tint->ParameterName=TEXT("Tint"); Tint->DefaultValue=FLinearColor(.12f,.95f,.85f,1);
+    Material->Expressions.Add(Tint); Material->EmissiveColor.Expression=Tint;
+    auto* Opacity=NewObject<UMaterialExpressionScalarParameter>(Material);
+    Opacity->ParameterName=TEXT("Opacity"); Opacity->DefaultValue=0;
+    Material->Expressions.Add(Opacity); Material->OpacityMask.Expression=Opacity;
+    Material->PostEditChange();
+    if (Material->GetBlendMode()!=BLEND_Masked || !Material->DitherOpacityMask || Material->bDisableDepthTest ||
+        !Material->bUsedWithSkeletalMesh || !Material->bUsedWithMorphTargets ||
+        !Material->GetShadingModels().HasShadingModel(MSM_Unlit)) return false;
+    UE_LOG(LogTemp,Display,TEXT("Ghost afterimage material self-test: masked unlit skin, dithered opacity, depth testing; no translucent pass"));
+    return SaveAsset(Package,Material);
 }
 bool BuildOpaqueWeapon()
 {
     UPackage* Package=CreatePackage(TEXT("/Game/Mods/AHGhostCoopNavigation/M_GhostWeaponOpaque"));
     UMaterial* Material=NewObject<UMaterial>(Package,TEXT("M_GhostWeaponOpaque"),RF_Public|RF_Standalone);
     Material->BlendMode=BLEND_Opaque; Material->bDisableDepthTest=false;
+    Material->bUsedWithSkeletalMesh=true;
     auto* Color=NewObject<UMaterialExpressionConstant3Vector>(Material);
     Color->Constant=FLinearColor(.075f,.095f,.11f); Material->Expressions.Add(Color); Material->BaseColor.Expression=Color;
     Material->Metallic.Constant=.65f; Material->Roughness.Constant=.42f;
     Material->PostEditChange();
-    if (Material->GetBlendMode()!=BLEND_Opaque || Material->bDisableDepthTest) return false;
+    if (Material->GetBlendMode()!=BLEND_Opaque || Material->bDisableDepthTest ||
+        !Material->bUsedWithSkeletalMesh) return false;
     UE_LOG(LogTemp,Display,TEXT("Ghost Dominator material self-test: opaque blend, depth testing enabled"));
     return SaveAsset(Package,Material);
 }
@@ -211,8 +445,20 @@ UAHGhostNavigationBuildCommandlet::UAHGhostNavigationBuildCommandlet()
     LogToConsole=true;
 }
 
-int32 UAHGhostNavigationBuildCommandlet::Main(const FString&)
+int32 UAHGhostNavigationBuildCommandlet::Main(const FString& Params)
 {
+    FString RafikSource;
+    if (!FParse::Value(*Params,TEXT("RafikSource="),RafikSource) || !BuildRafikMesh(RafikSource))
+    {
+        UE_LOG(LogTemp,Error,TEXT("Rafik mesh generation failed; run tools/prepare_rafik.py and pass -RafikSource"));
+        return 6;
+    }
+    if (GetDefault<UProjectPackagingSettings>()->bShareMaterialShaderCode)
+    {
+        UE_LOG(LogTemp,Error,TEXT("Mod materials must embed shader bytecode: disable bShareMaterialShaderCode"));
+        return 5;
+    }
+    UE_LOG(LogTemp,Display,TEXT("Mod material packaging self-test: shader bytecode embedded in each material"));
     if (!FSlateApplication::IsInitialized())
         FSlateApplication::InitializeAsStandaloneApplication(
             FModuleManager::LoadModuleChecked<ISlateRHIRendererModule>(TEXT("SlateRHIRenderer")).CreateSlateRHIRenderer());
@@ -244,5 +490,5 @@ int32 UAHGhostNavigationBuildCommandlet::Main(const FString&)
     Package->MarkPackageDirty();
     const FString File=FPackageName::LongPackageNameToFilename(Package->GetName(),FPackageName::GetAssetPackageExtension());
     if (!UPackage::SavePackage(Package,Widget,RF_Public|RF_Standalone,*File,GError,nullptr,false,true,SAVE_NoError)) return 3;
-    return BuildMenu() && BuildOpaqueWeapon() ? 0 : 4;
+    return BuildMenu() && BuildOpaqueWeapon() && BuildAfterimage() ? 0 : 4;
 }

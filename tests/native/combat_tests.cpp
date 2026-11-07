@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include "ghost/animation/combat_animation.hpp"
+#include "ghost/animation/character_grip.hpp"
 #include "fixtures/gait_fixture.hpp"
 #include "ghost/visual/weapon_assets.hpp"
 #include <fstream>
@@ -31,7 +32,7 @@ CombatState calibrated_rifle()
 }
 void test_fixed_holds(const Rig& rig)
 {
-    for (unsigned weapon : {2u, 4u, 5u, 6u})
+    for (unsigned weapon : {2u, 4u, 5u, 6u, 15u})
         for (Vec3 velocity :
              {rig.forward * 160, rig.forward * -160, rig.right * 100, rig.forward * 400})
         {
@@ -84,6 +85,41 @@ void test_fixed_holds(const Rig& rig)
 }
 void test(const Pose& reference)
 {
+    {
+        const std::array<Vec3, 2> source{Vec3{9, -2, -3}, Vec3{9, -2, 3}},
+            target{Vec3{8, -1, -2}, Vec3{8, -1, 2}};
+        const auto original = calibrated_rifle();
+        const auto fitted = character_grip(original, source, target);
+        const auto& g = original.grip;
+        const Quat primary{g[10], g[11], g[12], g[13]}, supporting{g[14], g[15], g[16], g[17]};
+        const auto offset = [](const CombatState& s)
+        { return Vec3{s.grip[0], s.grip[1], s.grip[2]}; };
+        require(length(rotate(primary, source[1]) - offset(original) -
+                       (rotate(primary, target[1]) - offset(fitted))) < .0001f,
+                "skin fitting preserves the primary palm contact in weapon space");
+        require(length(support_grip(original) + rotate(supporting, source[0]) - offset(original) -
+                       (support_grip(fitted) + rotate(supporting, target[0]) - offset(fitted))) <
+                    .0001f,
+                "skin fitting preserves the support palm contact in weapon space");
+        require(character_grip(original, source, source).grip == original.grip,
+                "identical character palms leave calibration unchanged");
+        auto unmeasured = original;
+        unmeasured.calibrated = false;
+        require(character_grip(unmeasured, source, target).grip == unmeasured.grip,
+                "unmeasured grips retain the animator fallback");
+        const auto smaller = scaled_weapon_grip(original, source, klusha_visual_scale);
+        const auto root = normalized(Quat{g[3], g[4], g[5], g[6]});
+        const auto right_palm = rotate(primary, source[1]), left_palm = rotate(supporting, source[0]);
+        const auto right_contact = rotate(inverse(root), right_palm - offset(original));
+        const auto left_contact = rotate(inverse(root), support_grip(original) + left_palm - offset(original));
+        require(length(offset(smaller) + rotate(root, right_contact * klusha_visual_scale) - right_palm) < .0001f &&
+                    length(offset(smaller) + rotate(root, left_contact * klusha_visual_scale) -
+                           support_grip(smaller) - left_palm) < .0001f,
+                "cosmetic weapon scaling preserves both physical palm contacts");
+        require(scaled_weapon_grip(original, source, 1).grip == original.grip &&
+                    scaled_weapon_grip(unmeasured, source, klusha_visual_scale).grip == unmeasured.grip,
+                "unit scale and unmeasured grips remain unchanged");
+    }
     Rig rig(reference);
     test_fixed_holds(rig);
     Animator idle;

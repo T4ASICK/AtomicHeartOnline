@@ -1,1 +1,1 @@
-"""Portable protocol, resilience and mesh-export regressions."""
+"""Resource-tooling tests and black-box native networking regressions."""

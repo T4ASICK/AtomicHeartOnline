@@ -7,12 +7,17 @@
 #include <string>
 #include "ghost/animation/combat_animation.hpp"
 #include "ghost/animation/arm_twist.hpp"
+#include "ghost/animation/character_grip.hpp"
+#include "ghost/animation/rafik_rig.hpp"
+#include "ghost/core/character_model.hpp"
 #include "ghost/engine/unreal_api.hpp"
 
 namespace ghost
 {
 struct ProceduralPose
 {
+    std::optional<gait::RafikRig> rafik;
+    std::array<ue::Name,gait::rafik_data::count> rafik_bones{};
     std::optional<gait::Rig> rig;
     gait::CombatAnimator animator;
     std::optional<gait::Presentation> presentation;
@@ -25,6 +30,8 @@ struct ProceduralPose
     std::optional<gait::ArmTwist> twist;
     std::array<ue::Name, 6> twist_bones;
     std::array<ue::Transform, 6> twist_reference;
+    std::array<bool, 6> twist_present{};
+    std::optional<std::array<Vec3, 2>> source_palms;
     struct Hand
     {
         std::optional<gait::HandRig> rig;
@@ -33,8 +40,33 @@ struct ProceduralPose
     };
     std::array<Hand, 2> hands;
 
-    void initialize(ue::Api& api, ue::Reflection& reflection, ue::Object* component)
+    void initialize(ue::Api& api, ue::Reflection& reflection, ue::Object* component,
+                    CharacterModel model = CharacterModel::ProceduralP3)
     {
+        if (model==CharacterModel::Rafik)
+        {
+            rafik.emplace();
+            for (std::size_t i=0;i<rafik_bones.size();++i)
+            {
+                api.name_ctor(&rafik_bones[i],gait::rafik_data::names[i],1,nullptr);
+                ue::Reflection::Call index(reflection,L"/Script/Engine.SkinnedMeshComponent:GetBoneIndex");
+                index.set(L"BoneName",rafik_bones[i]).run(component);
+                if (index.get<int>()<0) throw std::runtime_error("Rafik mesh version mismatch");
+            }
+            gait::Pose rest;
+            std::copy_n(gait::rafik_data::driver.begin(),gait::Count,rest.begin());
+            rig.emplace(rest,.8f,.3f);
+            std::array<gait::BonePose,6> virtual_twist;
+            std::copy_n(gait::rafik_data::driver.begin()+gait::Count,6,virtual_twist.begin());
+            twist.emplace(*rig,virtual_twist);
+            for (int side=0;side<2;++side)
+            {
+                std::array<gait::BonePose,15> fingers;
+                std::copy_n(gait::rafik_data::driver.begin()+gait::Count+6+side*15,15,fingers.begin());
+                hands[side].rig.emplace(rest[side==0 ? gait::HandL : gait::HandR],fingers,side==0);
+            }
+            return;
+        }
         gait::Pose rest;
         for (std::size_t i = 0; i < gait::Count; ++i)
         {
@@ -58,7 +90,8 @@ struct ProceduralPose
             rest[i] = {{t.translation[0], t.translation[1], t.translation[2]},
                        {t.rotation[0], t.rotation[1], t.rotation[2], t.rotation[3]}};
         }
-        rig.emplace(rest);
+        const bool larisa = model == CharacterModel::Larisa;
+        rig.emplace(rest, larisa ? .85f : .95f, larisa ? .28f : .24f);
         std::array<gait::BonePose, 6> twist_rest;
         for (std::size_t i = 0; i < twist_rest.size(); ++i)
         {
@@ -66,8 +99,18 @@ struct ProceduralPose
             ue::Reflection::Call index(reflection,
                                        L"/Script/Engine.SkinnedMeshComponent:GetBoneIndex");
             index.set(L"BoneName", twist_bones[i]).run(component);
-            if (index.get<int>() < 0)
-                throw std::runtime_error("procedural twist bone missing");
+            twist_present[i] = index.get<int>() >= 0;
+            if (!twist_present[i])
+            {
+                // Larisa has no second lower-arm twist. Keep an unweighted
+                // virtual reference for ArmTwist and omit its engine setter.
+                if (!larisa || i % 3 != 2)
+                    throw std::runtime_error("procedural twist bone missing");
+                const auto lower = i < 3 ? gait::LowerArmL : gait::LowerArmR;
+                const auto hand = i < 3 ? gait::HandL : gait::HandR;
+                twist_rest[i] = {rest[lower].p * .2f + rest[hand].p * .8f, twist_rest[i - 1].q};
+                continue;
+            }
             ue::Reflection::Call read(
                 reflection, L"/Script/Engine.PoseableMeshComponent:GetBoneTransformByName");
             read.set(L"BoneName", twist_bones[i])
@@ -124,7 +167,14 @@ struct ProceduralPose
         if (!cadence.due(now))
             return;
         requested_pose_valid = false;
-        presentation = animator.evaluate(*rig, velocity, combat, now, stock_bounds, &*hands[0].rig);
+        CombatState fitted = combat;
+        if (source_palms)
+            fitted = gait::character_grip(
+                combat, *source_palms, {hands[0].rig->grip_center(), hands[1].rig->grip_center()});
+        fitted = gait::scaled_weapon_grip(
+            fitted, {hands[0].rig->grip_center(), hands[1].rig->grip_center()},
+            weapon_visual_scale(fitted.weapon));
+        presentation = animator.evaluate(*rig, velocity, fitted, now, stock_bounds, &*hands[0].rig);
         auto& pose = presentation->pose;
         for (int side = 0; side < 2; ++side)
         {
@@ -141,6 +191,7 @@ struct ProceduralPose
         std::copy(twist_pose.begin(), twist_pose.end(), requested_pose.begin() + gait::Count);
         for (std::size_t i = 0; i < gait::Count; ++i)
         {
+            if (rafik) break;
             auto transform = reference[i];
             const auto& p = pose[i];
             transform.translation[0] = p.p.x;
@@ -159,6 +210,8 @@ struct ProceduralPose
         }
         for (std::size_t i = 0; i < twist_pose.size(); ++i)
         {
+            if (!twist_present[i])
+                continue;
             auto transform = twist_reference[i];
             const auto& p = twist_pose[i];
             transform.translation[0] = p.p.x;
@@ -184,6 +237,7 @@ struct ProceduralPose
                       requested_pose.begin() + gait::Count + 6 + side * 15);
             for (std::size_t i = 0; i < fingers.size(); ++i)
             {
+                if (rafik) break;
                 auto transform = hand.reference[i];
                 const auto& p = fingers[i];
                 transform.translation[0] = p.p.x;
@@ -199,6 +253,20 @@ struct ProceduralPose
                     .set(L"InTransform", transform)
                     .set(L"BoneSpace", static_cast<unsigned char>(1))
                     .run(component);
+            }
+        }
+        if (rafik)
+        {
+            rafik->apply(requested_pose,*presentation,fitted);
+            for (std::size_t i=0;i<rafik_bones.size();++i)
+            {
+                const auto& p=rafik->pose[i];
+                ue::Transform t;
+                t.translation[0]=p.p.x; t.translation[1]=p.p.y; t.translation[2]=p.p.z;
+                t.rotation[0]=p.q.x; t.rotation[1]=p.q.y; t.rotation[2]=p.q.z; t.rotation[3]=p.q.w;
+                ue::Reflection::Call set(reflection,L"/Script/Engine.PoseableMeshComponent:SetBoneTransformByName");
+                set.set(L"BoneName",rafik_bones[i]).set(L"InTransform",t)
+                    .set(L"BoneSpace",static_cast<unsigned char>(1)).run(component);
             }
         }
         requested_pose_valid = true;

@@ -126,7 +126,31 @@ inline constexpr std::array<WeaponMesh, 2> weapon_meshes_fox{{
      L"/Game/Development/Weapons/Lisa/SKEL_Lisa.SKEL_Lisa", true},
 }};
 
-inline constexpr std::array<WeaponAssets, 12> cosmetic_weapons{{
+inline constexpr std::array<WeaponMesh, 3> weapon_meshes_klusha{{
+    {L"/Game/DLC/Core/Weapons/Melee/Klusha/SK_Klusha_Handle01.SK_Klusha_Handle01",
+     L"/Game/Development/Weapons/Klusha/SKEL_Klusha.SKEL_Klusha", false},
+    {L"/Game/DLC/Core/Weapons/Melee/Klusha/SK_Klusha_BladeBase.SK_Klusha_BladeBase",
+     L"/Game/Development/Weapons/Klusha/SKEL_Klusha.SKEL_Klusha", true},
+    {L"/Game/DLC/Core/Weapons/Melee/Klusha/SK_Klusha_BladeBase01.SK_Klusha_BladeBase01",
+     L"/Game/Development/Weapons/Klusha/SKEL_Klusha.SKEL_Klusha", true},
+}};
+
+// All five pieces share the same reference frame and complete bone set,
+// including the magazine. No extra magazine attachment transform is needed.
+inline constexpr std::array<WeaponMesh, 5> weapon_meshes_secateur{{
+    {L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SK_Plasmagun_Base01.SK_Plasmagun_Base01",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", false},
+    {L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SK_Plasmagun_Barrel01.SK_Plasmagun_Barrel01",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", true},
+    {L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SK_Plasmagun_Cutter02.SK_Plasmagun_Cutter02",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", true},
+    {L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SK_Plasmagun_Handle.SK_Plasmagun_Handle",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", true},
+    {L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SK_Plasmagun_Magazine01.SK_Plasmagun_Magazine01",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", true},
+}};
+
+inline constexpr std::array<WeaponAssets, 14> cosmetic_weapons{{
     {1, "AK47", weapon_meshes_ak47},
     {2, "PM", weapon_meshes_pm},
     {3, "KS23", weapon_meshes_ks23},
@@ -139,11 +163,16 @@ inline constexpr std::array<WeaponAssets, 12> cosmetic_weapons{{
     {10, "Snowball", weapon_meshes_snowball},
     {11, "Zvezdochka", weapon_meshes_zvezdochka},
     {12, "Fox", weapon_meshes_fox},
+    {14, "Klusha", weapon_meshes_klusha},
+    {15, "Secateur", weapon_meshes_secateur},
 }};
 
 inline constexpr const WeaponAssets* weapon_assets(std::uint8_t id)
 {
-    return id >= 1 && id <= cosmetic_weapons.size() ? &cosmetic_weapons[id - 1] : nullptr;
+    for (const auto& weapon : cosmetic_weapons)
+        if (weapon.id == id)
+            return &weapon;
+    return nullptr;
 }
 
 static_assert(weapon_meshes_ak47.size() + weapon_meshes_pm.size() + weapon_meshes_ks23.size() +
@@ -151,6 +180,7 @@ static_assert(weapon_meshes_ak47.size() + weapon_meshes_pm.size() + weapon_meshe
                   weapon_meshes_railgun.size() + weapon_meshes_fatboy.size() +
                   weapon_meshes_pashtet.size() + weapon_meshes_shved.size() +
                   weapon_meshes_snowball.size() + weapon_meshes_zvezdochka.size() +
-                  weapon_meshes_fox.size() ==
-              31);
+                  weapon_meshes_fox.size() + weapon_meshes_klusha.size() +
+                  weapon_meshes_secateur.size() ==
+              39);
 } // namespace ghost

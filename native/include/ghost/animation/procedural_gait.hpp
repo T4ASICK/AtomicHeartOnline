@@ -70,9 +70,15 @@ public:
                            length(rig.rest[FootR].p - rig.rest[CalfR].p)) *
                           .5f;
         const float side = std::abs(dot(direction, rig.right));
+        // Retain the compact jog at low speed, then open up the running stride
+        // instead of making the same short step cycle faster and faster.
+        // Keep a small reach margin for the P3 legs at the widest stride.
+        const float run_stride =
+            .6f + (rig.run_stride_limit - .6f) *
+                       std::clamp((speed - 250) / 350, 0.0f, 1.0f) * (1 - side);
         const float walk_distance = authored::walk.speed * authored::walk.duration;
-        const float jog_distance = authored::jog.speed * authored::jog.duration * .6f;
-        const float sprint_distance = authored::sprint.speed * authored::sprint.duration * .6f;
+        const float jog_distance = authored::jog.speed * authored::jog.duration * run_stride;
+        const float sprint_distance = authored::sprint.speed * authored::sprint.duration * run_stride;
         const float distance = ((walk_distance * (1 - jog) + jog_distance * jog) * (1 - sprint) +
                                 sprint_distance * sprint) *
                                leg * (1 - .5f * side);
@@ -81,13 +87,13 @@ public:
         auto walk = sample_motion(authored::walk, sample_phase);
         auto run = sample_motion(authored::jog, sample_phase);
         auto fast = sample_motion(authored::sprint, sample_phase);
-        // Shorten the source's fast-run strides to the game's ordinary jogging
-        // speed; preserve authored timing and vertical/ankle motion.
+        // Pose travel and distance per cycle must use the same scale so planted
+        // feet retain their ground speed as the stride opens up.
         for (auto* frame : {&run, &fast})
             for (const auto bone : {FootL, BallL, FootR, BallR})
             {
-                frame->offset[bone].x *= .6f;
-                frame->offset[bone].y *= .6f;
+                frame->offset[bone].x *= run_stride;
+                frame->offset[bone].y *= run_stride;
             }
         const auto moving = blend_motion(blend_motion(walk, run, jog), fast, sprint);
         const auto idle = sample_motion(authored::idle, elapsed / authored::idle.duration);

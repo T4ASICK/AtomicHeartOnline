@@ -1,48 +1,45 @@
+[CmdletBinding()]
 param(
     [ValidateSet('Host','Join')][string]$Role,
     [string]$Name,
     [string]$Room,
     [string]$Server,
-    [ValidateSet('LAN','Steam')][string]$Transport = 'LAN',
+    [ValidateSet('LAN','Steam')][string]$Transport='LAN',
     [string]$Lobby,
-    [string]$SteamApiPath,
-    [string]$GamePath = 'C:\Program Files (x86)\Steam\steamapps\common\Atomic Heart'
+    [string]$GamePath='C:\Program Files (x86)\Steam\steamapps\common\Atomic Heart'
 )
 $ErrorActionPreference='Stop'
-$Root=Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$Win64=Join-Path $GamePath 'AtomicHeart\Binaries\Win64'
+$State=Join-Path $Win64 'Mods\AHGhostCoop\state'
+if (!(Test-Path -LiteralPath (Join-Path $Win64 'Mods\AHGhostCoopNative\dlls\main.dll'))) { throw 'Install the native mod first.' }
+$Status=Join-Path $State 'gui_status.tsv'
+if (!(Test-Path -LiteralPath $Status) -or ((Get-Date)-(Get-Item -LiteralPath $Status).LastWriteTime).TotalSeconds -gt 3) {
+    throw 'Start the game, load a save and wait for the Home menu service before using Host/Join.'
+}
 if (!$Role) { $Role=Read-Host 'Host or Join' }
 if ($Role -notin @('Host','Join')) { throw 'Choose Host or Join' }
-if (!$Name) { $Name=Read-Host 'Your player name' }
-if (!$Room) { $Room=Read-Host 'Room code (same on all computers, at least 4 characters)' }
-$Python=Join-Path $Root 'runtime\python\python.exe'
-if (!(Test-Path -LiteralPath $Python)) {
-    $SystemPython=Get-Command python -ErrorAction SilentlyContinue
-    if (!$SystemPython) { throw 'Python 3.10+ is required. Use the package with Python included or install Python.' }
-    $Python=$SystemPython.Source
-}
-if (!(Test-Path -LiteralPath (Join-Path $GamePath 'AtomicHeart\Binaries\Win64\Mods\AHGhostCoopNative\dlls\main.dll'))) {
-    throw 'Install the mod first, or supply -GamePath for your Steam library.'
-}
-$Arguments=@((Join-Path $Root 'server\ah_ghost_relay.py'))
-if ($Transport -eq 'Steam') {
-    if ($Role -eq 'Host') {
-        $Arguments+='steam-host'
+if ($Transport -eq 'LAN' -and !$Room) { $Room=Read-Host 'Shared room code (4-128 characters)' }
+$Address=''
+if ($Role -eq 'Join') {
+    if ($Transport -eq 'Steam') {
+        if (!$Lobby) { $Lobby=Read-Host 'Steam lobby ID' }
+        [uint64]$ParsedLobby=0
+        if (![uint64]::TryParse($Lobby,[ref]$ParsedLobby) -or !$ParsedLobby) { throw 'Enter a valid numeric lobby ID.' }
+        $Address=$Lobby
     } else {
-        if (!$Lobby) { $Lobby=Read-Host 'Steam lobby ID shown by the host' }
-        if ($Lobby -notmatch '^\d{1,20}$') { throw 'Enter the numeric Steam lobby ID.' }
-        $Arguments+=@('steam-join','--lobby',$Lobby)
+        if (!$Server) { $Server=Read-Host 'Host IPv4 address (optionally :47777)' }
+        $Address=$Server
     }
-    if ($SteamApiPath) { $Arguments+=@('--steam-api',$SteamApiPath) }
-    Write-Host 'Steam Spacewar: up to 8 players including the host. Steam must be running.'
-} elseif ($Role -eq 'Host') {
-    $Arguments+='host'
-    Write-Host 'Host IPv4 addresses (use the Wi-Fi adapter address on the other laptop):'
-    Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } |
-        Select-Object InterfaceAlias,IPAddress | Format-Table -AutoSize
-} else {
-    if (!$Server) { $Server=Read-Host 'Host laptop IPv4 address' }
-    $Arguments+=@('client','--server',$Server)
 }
-$Arguments+=@('--name',$Name,'--room',$Room,'--game-path',$GamePath)
-& $Python @Arguments
-if ($LASTEXITCODE -ne 0) { throw "Bridge exited with code $LASTEXITCODE" }
+foreach ($Value in @($Name,$Room,$Address)) {
+    if ($Value.Length -gt 256 -or $Value -match '[\x00-\x1f\x7f]') { throw 'Invalid command field.' }
+}
+$Verb=$Transport.ToLowerInvariant()+'_'+$(if($Role -eq 'Host'){'host'}else{'join'})
+$Text="AHGUI1`t$([guid]::NewGuid().ToString('N'))`t1`t$Verb`t$Name`t$Room`t$Address`n"
+$Destination=Join-Path $State 'gui_command.tsv'
+$Temporary=$Destination+'.'+[guid]::NewGuid().ToString('N')+'.cmd-tmp'
+try {
+    [IO.File]::WriteAllText($Temporary,$Text,(New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $Temporary -Destination $Destination -Force
+} finally { if (Test-Path -LiteralPath $Temporary) { Remove-Item -LiteralPath $Temporary } }
+Write-Host 'Request sent to the native mod. Check Home for connection status. Closing this window does not stop the session.'

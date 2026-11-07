@@ -54,7 +54,8 @@ int main(int argc, char** argv)
         for (float scale : {.8f, 1.0f, 1.2f})
             for (Vec3 velocity :
                  {Vec3{}, Vec3{90, 0, 0}, Vec3{160, 0, 0}, Vec3{-160, 0, 0}, Vec3{0, 160, 0},
-                  Vec3{0, -160, 0}, Vec3{350, 0, 0}, Vec3{450, 0, 0}})
+                  Vec3{0, -160, 0}, Vec3{350, 0, 0}, Vec3{450, 0, 0}, Vec3{600, 0, 0},
+                  Vec3{750, 0, 0}, Vec3{-600, 0, 0}})
             {
                 auto reference = body;
                 for (auto& b : reference)
@@ -92,6 +93,49 @@ int main(int argc, char** argv)
             }
         require(worst_length < .005f, "authored retargeting preserves limb lengths at all scales");
         require(worst_floor < .01f, "heel/toe support is retained during stance");
+        // Count actual foot cycles, rather than inspecting the clock formula.
+        // Fast movement should broaden the step without frantic leg cycling.
+        Rig rig(body);
+        for (int fps : {30, 60, 120})
+            for (float speed : {450.0f, 600.0f})
+            {
+                Animator running;
+                float previous = 0, shortest = 0, longest = 0;
+                int cycles = 0;
+                for (int tick = 0; tick <= 10 * fps; ++tick)
+                {
+                    const auto pose = running.evaluate(rig, {speed, 0, 0}, tick / double(fps));
+                    const float foot = dot(pose[FootL].p - rig.rest[FootL].p, rig.forward);
+                    if (tick > 2 * fps)
+                    {
+                        cycles += previous <= 0 && foot > 0 ? 1 : 0;
+                        shortest = std::min(shortest, foot);
+                        longest = std::max(longest, foot);
+                    }
+                    previous = foot;
+                }
+                const float steps_per_minute = cycles * 2 * 60 / 8.0f;
+                require(steps_per_minute >= 100 && steps_per_minute <= 190,
+                        "normal fast movement uses a measured running cadence");
+                require(longest - shortest > 80,
+                        "fast running uses a broad stride instead of shortened rapid steps");
+            }
+        for (int fps : {30, 60, 120})
+        {
+            Animator accelerating;
+            Pose previous = accelerating.evaluate(rig, {}, 0);
+            for (int tick = 0; tick <= 10 * fps; ++tick)
+            {
+                const double now = tick / double(fps);
+                const float speed = std::max(0.0f, 750 - std::abs(float(now) - 4.5f) * 250);
+                const auto pose = accelerating.evaluate(rig, {speed, 0, 0}, now);
+                require(length(pose[Pelvis].p - previous[Pelvis].p) < 6 * 60.0f / fps,
+                        "acceleration through gait and stride transitions keeps pelvis continuous");
+                previous = pose;
+            }
+            require(accelerating.movement_blend() < .001f,
+                    "fast movement settles back into idle after stopping");
+        }
         std::cout << "Authored motion tests passed: limb error " << worst_length << "cm; support "
                   << worst_floor << "cm; max pelvis step " << worst_pelvis_step << "cm at 60Hz\n";
         return 0;

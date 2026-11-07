@@ -11,24 +11,6 @@
 
 namespace ghost
 {
-enum class CharacterModel
-{
-    Runner,
-    StoryP3,
-    ProceduralP3
-};
-
-inline std::optional<CharacterModel> character_model(std::string_view name)
-{
-    if (name == "runner")
-        return CharacterModel::Runner;
-    if (name == "story_p3")
-        return CharacterModel::StoryP3;
-    if (name == "procedural_p3")
-        return CharacterModel::ProceduralP3;
-    return {};
-}
-
 struct VisualMotion
 {
     CharacterModel model;
@@ -79,6 +61,27 @@ inline const ModelAssets& model_assets(CharacterModel model)
         true};
     static constexpr ModelAssets procedural{"procedural_p3", story.skeleton, story.body, {}, {},
                                             story.followers, 160.0f,         false};
+    static constexpr ModelAssets larisa{
+        "larisa",
+        L"/Game/Development/Characters/Larisa/SKEL_Larisa.SKEL_Larisa",
+        L"/Game/Development/Characters/Larisa/SK_Larisa_NoHead.SK_Larisa_NoHead",
+        {},
+        {},
+        {L"/Game/Development/Characters/Larisa/SK_Larisa_Face.SK_Larisa_Face",
+         L"/Game/Development/Characters/Larisa/SK_Larisa_Hairs.SK_Larisa_Hairs",
+         L"/Game/Development/Characters/Larisa/SK_Larisa_Brows.SK_Larisa_Brows",
+         L"/Game/Development/Characters/Larisa/SK_Larisa_Lashes.SK_Larisa_Lashes",
+         {}},
+        160.0f,
+        false};
+    if (model == CharacterModel::Larisa)
+        return larisa;
+    static constexpr ModelAssets rafik{"rafik",
+        L"/Game/Mods/AHGhostCoopNavigation/SKEL_GhostRafik.SKEL_GhostRafik",
+        L"/Game/Mods/AHGhostCoopNavigation/SK_GhostRafik.SK_GhostRafik",
+        {}, {}, {}, 160.0f, false};
+    if (model == CharacterModel::Rafik)
+        return rafik;
     if (model == CharacterModel::ProceduralP3)
         return procedural;
     return model == CharacterModel::StoryP3 ? story : runner;

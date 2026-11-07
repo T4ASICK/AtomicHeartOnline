@@ -12,12 +12,16 @@ public class AHGhostCoopLogicEditor : ModuleRules
             "AssetRegistry",
             "BlueprintGraph",
             "Kismet",
+            "InputCore",
             "KismetCompiler",
             "UMG",
             "UMGEditor",
             "Slate",
             "SlateCore",
             "RenderCore",
+            "MeshUtilities",
+            "MeshBuilder",
+            "Json",
             "SlateRHIRenderer",
             "UnrealEd"
         });

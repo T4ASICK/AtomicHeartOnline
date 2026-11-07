@@ -17,3 +17,6 @@
 
 # Preserve upstream sources and generated animation data byte for byte.
 native/vendor/** -text
+
+# The HMAC covers exact packet bytes, including its LF separator.
+tests/native/fixtures/ahg6-wire.txt -text

@@ -4,6 +4,7 @@
 #include "ghost/visual/ghost_model.hpp"
 #include "ghost/visual/ghost_procedural.hpp"
 #include "ghost/visual/ghost_tag.hpp"
+#include "ghost/visual/afterimage_state.hpp"
 
 namespace ghost
 {
@@ -27,5 +28,6 @@ struct Visual
     std::vector<WeaponPart> weapon_parts;
     unsigned weapon_kind{};
     std::string weapon_error;
+    AfterimageState afterimages;
 };
 } // namespace ghost

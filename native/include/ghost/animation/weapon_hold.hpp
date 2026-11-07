@@ -13,18 +13,19 @@ struct WeaponBounds
 };
 inline bool heavy_weapon(unsigned id)
 {
-    return id == 5 || id == 6 || id == 7;
+    return id == 5 || id == 6 || id == 7 || id == static_cast<unsigned>(WeaponId::Secateur);
 }
 inline bool long_gun(unsigned id)
 {
-    return id == 1 || id == 3;
+    return id == 1 || id == 3 || id == static_cast<unsigned>(WeaponId::Secateur);
 }
 inline bool fixed_firearm_hold(unsigned id)
 {
     return id == static_cast<unsigned>(WeaponId::PM) ||
            id == static_cast<unsigned>(WeaponId::Electro) ||
            id == static_cast<unsigned>(WeaponId::Dominator) ||
-           id == static_cast<unsigned>(WeaponId::Railgun);
+           id == static_cast<unsigned>(WeaponId::Railgun) ||
+           id == static_cast<unsigned>(WeaponId::Secateur);
 }
 inline float shotgun_pitch(float view, float aiming)
 {

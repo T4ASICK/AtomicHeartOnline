@@ -68,7 +68,7 @@ inline std::optional<Roster> parse_roster(std::string_view text)
     auto header = split(lines[0], '\t');
     Roster result;
     std::size_t count{};
-    if (header.size() != 4 || header[0] != "AHGR3" || !token(header[1]) ||
+    if (header.size() != 4 || header[0] != "AHGR6" || !token(header[1]) ||
         !sequence(header[2], result.seq) || !bounded_unsigned(header[3], count, max_players - 1))
         return {};
     if (lines.size() != count + 1)
@@ -78,12 +78,12 @@ inline std::optional<Roster> parse_roster(std::string_view text)
     {
         auto f = split(lines[i], '\t');
         State s;
-        if (f.size() != 37 || !token(f[0]) || !printable(f[1], 96) || !token(f[2]) ||
+        if (f.size() != 38 || !token(f[0]) || !printable(f[1], 96) || !token(f[2]) ||
             !sequence(f[3], s.seq) || !f[4].starts_with("/Game/") || !printable(f[4], 256) ||
             !number(f[5], s.position.x, 1e8f) || !number(f[6], s.position.y, 1e8f) ||
             !number(f[7], s.position.z, 1e8f) || !number(f[8], s.yaw, 36000) ||
             !number(f[9], s.velocity.x, 1e5f) || !number(f[10], s.velocity.y, 1e5f) ||
-            !number(f[11], s.velocity.z, 1e5f) || !bounded_unsigned(f[12], s.combat.weapon, 13) ||
+            !number(f[11], s.velocity.z, 1e5f) || !bounded_unsigned(f[12], s.combat.weapon, max_weapon_id) ||
             !number(f[13], s.combat.pitch, 89) || !bounded_unsigned(f[14], s.combat.flags, 255) ||
             !bounded_unsigned(f[15], s.combat.ability, 8) ||
             !bounded_unsigned(f[16], s.combat.shot, 0xffffffffULL) ||
@@ -116,6 +116,10 @@ inline std::optional<Roster> parse_roster(std::string_view text)
         s.name = f[1];
         s.session = f[2];
         s.world = f[4];
+        const auto skin = character_model(f[37]);
+        if (!skin)
+            return {};
+        s.skin = *skin;
         result.players.push_back(std::move(s));
     }
     return result;

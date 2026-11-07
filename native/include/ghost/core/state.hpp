@@ -3,6 +3,7 @@
 #include <cstddef>
 #include "ghost/core/vector.hpp"
 #include "ghost/core/combat_state.hpp"
+#include "ghost/core/character_model.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -31,6 +32,7 @@ struct State
     Vec3 position{}, velocity{};
     float yaw{};
     CombatState combat{};
+    CharacterModel skin{CharacterModel::ProceduralP3};
 };
 struct Roster
 {

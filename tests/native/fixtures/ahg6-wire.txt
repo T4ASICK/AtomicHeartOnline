@@ -1,0 +1,2 @@
+ba2a554d63ba3e13895a0d647096cb2f74ecdd7e1379d1e4214cc7263dbe2cd3
+{"version":6,"type":"state","id":"native","seq":1,"name":"Рафик","state":{"session":"game","seq":1,"world":"/Game/Test","p":[10.0,20.0,90.0],"yaw":359.0,"v":[1.0,0.0,0.0],"weapon":15,"pitch":-89,"flags":255,"ability":8,"shot":4294967295,"action":7,"grip":[10.0,2.0,-3.0,0.0,0.0,0.0,1.0,15.0,-25.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],"skin":"rafik"}}

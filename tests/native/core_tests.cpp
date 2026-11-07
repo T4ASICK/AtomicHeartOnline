@@ -44,22 +44,37 @@ void run_tests()
     std::string combat_columns = "\t0\t0\t0\t0\t0\t0\t0";
     for (int i = 0; i < 18; ++i)
         combat_columns += "\t0";
+    combat_columns += "\tprocedural_p3";
     const std::string row =
         "p\tPlayer\ts\t1\t/Game/Map\t10\t20\t90\t350\t100\t0\t0" + combat_columns + "\n";
-    auto roster = parse_roster("AHGR3\tb\t1\t1\n" + row);
+    auto roster = parse_roster("AHGR6\tb\t1\t1\n" + row);
     check(roster && roster->players.size() == 1, "roster decode");
-    check(!parse_roster("AHGR3\tb\t1\t0\n" + row), "count mismatch");
-    check(!parse_roster("AHGR3\tb\t1\t1\np\tn\ts\t1\t/Game/Map\tnan\t0\t0\t0\t0\t0\t0" +
+    check(roster->players.front().skin == CharacterModel::ProceduralP3, "P3 skin decoded");
+    for (const auto name : {"runner", "story_p3", "procedural_p3", "larisa", "rafik"})
+    {
+        auto selected = row;
+        selected.replace(selected.find("procedural_p3"), std::string("procedural_p3").size(), name);
+        const auto decoded = parse_roster("AHGR6\tb\t1\t1\n" + selected);
+        check(decoded && decoded->players.front().skin == *character_model(name),
+              "each whitelisted skin crosses the native bridge");
+    }
+    auto bad_skin = row;
+    bad_skin.replace(bad_skin.find("procedural_p3"), std::string("procedural_p3").size(),
+                     "/Game/ArbitraryAsset");
+
+    check(!parse_roster("AHGR6\tb\t1\t0\n" + row), "count mismatch");
+    check(!parse_roster("AHGR6\tb\t1\t1\np\tn\ts\t1\t/Game/Map\tnan\t0\t0\t0\t0\t0\t0" +
                         combat_columns + "\n"),
           "NaN rejected");
-    check(!parse_roster("AHGR3\tb\t-1\t0\n"), "negative sequence");
-    check(parse_roster("AHGR3\tb\t2\t0\n").has_value(), "empty roster");
+    check(!parse_roster("AHGR6\tb\t-1\t0\n"), "negative sequence");
+    check(parse_roster("AHGR6\tb\t2\t0\n").has_value(), "empty roster");
     check(!parse_roster("AHGR2\tb\t2\t0\n"), "old protocol rejected");
     RosterFeed feed;
     check(feed.push(*roster, 1.0), "first bridge roster accepted");
     auto heartbeat = *roster;
     heartbeat.seq = 2;
-    check(feed.push(heartbeat, 1.7) && feed.heartbeat == 1.7 && feed.roster.players.front().received_at == 1.0,
+    check(feed.push(heartbeat, 1.7) && feed.heartbeat == 1.7 &&
+              feed.roster.players.front().received_at == 1.0,
           "bridge heartbeat does not renew a peer sample");
     check(!feed.push(*roster, 1.8) && feed.heartbeat == 1.7, "old file sequence rejected");
     Track recreated;
@@ -72,11 +87,13 @@ void run_tests()
     heartbeat = *roster;
     heartbeat.seq = 4;
     feed.push(heartbeat, 1.9);
-    check(feed.roster.players.front().received_at == 1.0, "empty roster does not forget the peer sample age");
+    check(feed.roster.players.front().received_at == 1.0,
+          "empty roster does not forget the peer sample age");
     heartbeat.session = "restartedBridge";
     heartbeat.seq = 1;
     feed.push(heartbeat, 2.1);
-    check(feed.roster.players.front().received_at == 1.0, "bridge restart does not renew unchanged peer state");
+    check(feed.roster.players.front().received_at == 1.0,
+          "bridge restart does not renew unchanged peer state");
     recreated.clear();
     recreated.push(feed.roster.players.front(), feed.roster.players.front().received_at);
     check(!recreated.evaluate(3.1), "recreated stale visual stays expired");
@@ -100,11 +117,13 @@ void run_tests()
     heartbeat.seq = 5;
     heartbeat.players.front().world = "/Game/Other";
     feed.push(heartbeat, 3.5);
-    check(feed.roster.players.front().received_at == 3.5, "peer world change resets sample watermark");
+    check(feed.roster.players.front().received_at == 3.5,
+          "peer world change resets sample watermark");
     heartbeat.seq = 6;
     heartbeat.players.front().id = "rejoined";
     feed.push(heartbeat, 3.6);
-    check(feed.roster.players.front().received_at == 3.6, "new peer identity resets sample watermark");
+    check(feed.roster.players.front().received_at == 3.6,
+          "new peer identity resets sample watermark");
     Track track;
     State a = roster->players.front();
     a.position = {0, 0, 0};
@@ -172,10 +191,22 @@ void run_tests()
             const auto scale = menu_render_scale(viewport[0], viewport[1], dpi);
             check(scale && std::abs(*scale * dpi - expected) < .00001f,
                   "menu physical size is independent of game DPI");
-            check(600 * (*scale) * dpi <= viewport[0] - 48 &&
-                      640 * (*scale) * dpi <= viewport[1] - 48,
+            check(menu_width * (*scale) * dpi <= viewport[0] - 48 &&
+                      menu_height * (*scale) * dpi <= viewport[1] - 48,
                   "menu fits viewport including ultrawide and high DPI");
             check(20 * (*scale) * dpi >= 16, "menu text retains readable pixel height");
+            const auto layout=menu_viewport(viewport[0],viewport[1],dpi);
+            const auto physical=menu_viewport(viewport[0],viewport[1],1);
+            check(layout && physical,"menu layout available for each viewport and DPI");
+            const float pixel_width=layout->width*dpi, pixel_height=layout->height*dpi;
+            check(std::abs(pixel_width-physical->width)<.001f && std::abs(pixel_height-physical->height)<.001f,
+                  "layout scaling preserves physical size across game DPI");
+            check(layout->left==std::floor(layout->left) && layout->top==std::floor(layout->top) &&
+                  std::abs(pixel_width-std::round(pixel_width))<.001f &&
+                  std::abs(pixel_height-std::round(pixel_height))<.001f,
+                  "menu origin and extent use whole physical pixels");
+            check(layout->left>=23 && layout->top>=23 && layout->left+pixel_width<=viewport[0]-23 &&
+                  layout->top+pixel_height<=viewport[1]-23,"pixel-aligned menu stays within viewport");
         }
     }
     check(!menu_render_scale(0, 1080, 1) && !menu_render_scale(1920, 1080, 0),
@@ -319,6 +350,22 @@ void run_tests()
         }
     }
     Rig rig(gait_fixture());
+    for (const auto invalid :
+         {std::array{.5f, .24f}, std::array{1.1f, .24f}, std::array{.85f, 0.0f},
+          std::array{std::numeric_limits<float>::quiet_NaN(), .28f},
+          std::array{.85f, std::numeric_limits<float>::infinity()}})
+    {
+        bool rejected = false;
+        try
+        {
+            static_cast<void>(Rig(gait_fixture(), invalid[0], invalid[1]));
+        }
+        catch (const std::runtime_error&)
+        {
+            rejected = true;
+        }
+        check(rejected, "invalid character animation profile is rejected before evaluating poses");
+    }
     Animator gait;
     for (int frame = 0; frame < 600; ++frame)
     {

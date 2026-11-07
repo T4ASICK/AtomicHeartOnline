@@ -14,6 +14,9 @@ foreach ($Name in @('Config','Source','AHGhostCoopLogic.uproject')) {
     Copy-Item -LiteralPath (Join-Path $Root "logicmod\AHGhostCoopLogic\$Name") -Destination $Stage -Recurse -Force
 }
 $Project=Join-Path $Stage 'AHGhostCoopLogic.uproject'
+$RafikSource=Join-Path $Root 'local\rafik\mesh.json'
+if (!(Test-Path -LiteralPath $RafikSource)) { throw 'Run tools/prepare_rafik.py --game-path <game> before building resources.' }
+Copy-Item -LiteralPath $RafikSource -Destination (Join-Path $Stage 'rafik.json') -Force
 $Editor=Join-Path $EnginePath 'Engine\Binaries\Win64\UE4Editor-Cmd.exe'
 $Pak=Join-Path $EnginePath 'Engine\Binaries\Win64\UnrealPak.exe'
 # Installed-engine prerequisite shim, confined to this staging directory.
@@ -25,13 +28,13 @@ if (!(Test-Path -LiteralPath (Join-Path $Sdk 'Include\um\mscoree.h'))) {
 }
 & (Join-Path $EnginePath 'Engine\Build\BatchFiles\Build.bat') AHGhostCoopLogicEditor Win64 Development "-Project=$Project" -WaitMutex
 if ($LASTEXITCODE) { throw 'Editor module build failed' }
-& $Editor $Project -run=AHGhostNavigationBuild -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput
+& $Editor $Project -run=AHGhostNavigationBuild "-RafikSource=$(Join-Path $Stage 'rafik.json')" -AllowCommandletRendering -unattended -nop4 -nosplash -stdout -FullStdOutLogOutput
 if ($LASTEXITCODE) { throw 'Navigation material generation failed' }
 & $Editor $Project -run=Cook -TargetPlatform=WindowsNoEditor -CookDir=/Game/Mods/AHGhostCoopNavigation -unversioned -unattended -nop4 -stdout -FullStdOutLogOutput
 if ($LASTEXITCODE) { throw 'Navigation material cook failed' }
 $Response=Join-Path $Stage 'Saved\navigation-pak.txt'
 $Lines=@()
-foreach ($Name in @('WBP_GhostTag','WBP_GhostMenu','M_GhostWeaponOpaque')) {
+foreach ($Name in @('WBP_GhostTag','WBP_GhostMenu','M_GhostWeaponOpaque','M_GhostAfterimageMasked','SK_GhostRafik','SKEL_GhostRafik')) {
     $Asset=Get-ChildItem -LiteralPath (Join-Path $Stage 'Saved\Cooked') -Recurse -File -Filter ($Name+'.uasset') | Select-Object -First 1
     if (!$Asset) { throw "Cooked asset missing: $Name" }
     foreach ($Extension in @('.uasset','.uexp','.ubulk')) {

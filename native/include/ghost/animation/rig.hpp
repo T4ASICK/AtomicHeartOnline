@@ -70,8 +70,15 @@ struct Rig
 {
     Pose rest;
     Vec3 forward, right;
-    explicit Rig(const Pose& reference) : rest(reference)
+    float run_stride_limit;
+    float equip_response_seconds;
+    explicit Rig(const Pose& reference, float stride_limit = .95f, float equip_response = .24f)
+        : rest(reference), run_stride_limit(stride_limit), equip_response_seconds(equip_response)
     {
+        if (!std::isfinite(stride_limit) || stride_limit < .6f || stride_limit > 1)
+            throw std::runtime_error("invalid running stride limit");
+        if (!std::isfinite(equip_response) || equip_response < .05f || equip_response > 1)
+            throw std::runtime_error("invalid equipment response time");
         for (auto& bone : rest)
         {
             if (!valid_vector(bone.p) || length(bone.p) > 1000)

@@ -33,9 +33,10 @@ class CombatSampler
     struct GripCache
     {
         bool valid{};
+        ue::Weak source;
         std::array<float, 18> values{};
     };
-    std::array<GripCache, 14> grips;
+    std::array<GripCache, max_weapon_id + 1> grips;
     double equipped_since{}, next_calibration{};
     gait::BonePose socket(ue::Object* mesh, const wchar_t* name, bool bone)
     {
@@ -92,6 +93,7 @@ class CombatSampler
                          rotation.w, support.x, support.y, support.z,  rq.x,       rq.y,
                          rq.z,       rq.w,      lq.x,      lq.y,       lq.z,       lq.w};
         result.valid = true;
+        result.source = api.weak(weapon);
         return result;
     }
 
@@ -105,6 +107,7 @@ public:
             previous_pawn = api.weak(pawn);
             previous_weapon = {};
             cached = {};
+            grips = {};
             ammo.reset();
             sampled = -1;
         }
@@ -140,6 +143,9 @@ public:
             next_calibration = now + 0.5;
         }
         next.weapon = weapon ? weapon_id(ue::utf8(api.get_name(weapon))) : 0;
+        if (supported_weapon(next.weapon) &&
+            api.weak_get(&grips[next.weapon].source) != weapon)
+            grips[next.weapon] = {};
         if (active(pawn, 7))
             next.flags |= Crouched;
         if (active(pawn, 4) || active(pawn, 25))
@@ -155,7 +161,9 @@ public:
         if (active(pawn, 12))
             next.flags |= melee_weapon(next.weapon) ? Melee : Firing;
         // Observed ECharacterAbilities enum, mapped to fixed cosmetic IDs.
-        constexpr std::array<std::pair<unsigned, unsigned>, 12> abilities{{{38, 1},
+        // Dodge takes visual priority while another glove power overlaps it.
+        constexpr std::array<std::pair<unsigned, unsigned>, 12> abilities{{{5, 7},
+                                                                           {38, 1},
                                                                            {55, 2},
                                                                            {50, 3},
                                                                            {49, 4},
@@ -165,8 +173,7 @@ public:
                                                                            {35, 6},
                                                                            {20, 6},
                                                                            {74, 8},
-                                                                           {75, 8},
-                                                                           {5, 7}}};
+                                                                           {75, 8}}};
         for (const auto [type, id] : abilities)
             if (active(pawn, static_cast<unsigned char>(type)))
             {
@@ -181,7 +188,7 @@ public:
                 next.flags |= melee_weapon(next.weapon) ? Melee : Firing;
             if (state == 3)
                 next.flags |= Reloading;
-            if (next.weapon >= 1 && next.weapon <= 12 && !grips[next.weapon].valid &&
+            if (supported_weapon(next.weapon) && !grips[next.weapon].valid &&
                 (state == 1 || state == 4) &&
                 !(next.flags & (Reloading | Firing | Melee | Casting)) && now >= next_calibration &&
                 now - equipped_since >= 0.5)

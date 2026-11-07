@@ -76,7 +76,8 @@ public:
         if (fresh)
             equipped = has_equipment ? 1.0f : 0.0f;
         else
-            equipped += ((has_equipment ? 1.0f : 0.0f) - equipped) * (1 - std::exp(-dt / 0.24f));
+            equipped += ((has_equipment ? 1.0f : 0.0f) - equipped) *
+                        (1 - std::exp(-dt / rig.equip_response_seconds));
         approach(crouch, (state.flags & Crouched) != 0);
         const bool airborne = (state.flags & Airborne) != 0;
         if (airborne && !was_airborne)
@@ -492,7 +493,7 @@ public:
                 // rather than switching either of its axes independently.
                 hand_frames[side] =
                     hand_frames[side]
-                        ? blend_rotation(*hand_frames[side], hand_frame, 1 - std::exp(-dt / 0.15f))
+                        ? blend_rotation(*hand_frames[side], hand_frame, 1 - std::exp(-dt / .15f))
                         : hand_frame;
                 hand_frame = *hand_frames[side];
                 // Keep the cone active during every gesture/equip/reload transition.

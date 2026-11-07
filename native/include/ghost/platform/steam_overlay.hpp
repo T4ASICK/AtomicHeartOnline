@@ -1,5 +1,6 @@
 #pragma once
 #include "ghost/engine/windows.hpp"
+#include "ghost/platform/steam_context.hpp"
 #include "ghost/platform/steam_client.hpp"
 #include "ghost/platform/steam_client_route.hpp"
 #include <array>
@@ -10,13 +11,19 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <map>
+#include <optional>
+#include <vector>
 
 namespace ghost::platform
 {
 // This SDK instance belongs to the mod. Never initialize, shut down, or obtain
 // interfaces from the game's existing steam_api64.dll (which may use a different client).
-class SteamOverlay
+class SteamOverlay:public SteamContext
 {
+public:
+    using CallResult=SteamCallResult;
+private:
     HMODULE module{}, client{};
     std::unique_ptr<SteamClientRoute> client_route;
     bool initialized{};
@@ -39,6 +46,8 @@ class SteamOverlay
     void* friends{};
     void* utils{};
     int pipe{};
+    SteamCallQueue call_results;
+    bool (*call_result)(int,std::uint64_t,void*,int,int,bool*){};
 
     struct AppEnvironment
     {
@@ -88,7 +97,7 @@ class SteamOverlay
             throw std::runtime_error(std::string("Mod Steamworks runtime missing export: ") + name);
         return reinterpret_cast<Function>(address);
     }
-    void* interface(const char* current, const char* previous = nullptr)
+    void* sdk_interface(const char* current, const char* previous = nullptr)
     {
         using Accessor = void* (*)();
         auto address = GetProcAddress(module, current);
@@ -127,6 +136,7 @@ class SteamOverlay
             FreeLibrary(client);
         client = nullptr;
         friends = utils = nullptr;
+        call_results.clear();
     }
     void initialize_unlocked(const std::filesystem::path& runtime)
     {
@@ -166,15 +176,15 @@ class SteamOverlay
             if (init(error) != 0)
                 throw std::runtime_error(std::string("Steam Overlay initialization failed: ") + error);
             initialized = true;
-            utils = interface("SteamAPI_SteamUtils_v011", "SteamAPI_SteamUtils_v010");
+            utils = sdk_interface("SteamAPI_SteamUtils_v011", "SteamAPI_SteamUtils_v010");
             app_id = symbol<std::uint32_t (*)(void*)>("SteamAPI_ISteamUtils_GetAppID")(utils);
             if (app_id != 480)
                 throw std::runtime_error("Mod Overlay initialized under AppID " + std::to_string(app_id) +
                                          "; expected Spacewar 480");
-            auto user = interface("SteamAPI_SteamUser_v023", "SteamAPI_SteamUser_v022");
+            auto user = sdk_interface("SteamAPI_SteamUser_v023", "SteamAPI_SteamUser_v022");
             if (!symbol<bool (*)(void*)>("SteamAPI_ISteamUser_BLoggedOn")(user))
                 throw std::runtime_error("Sign in to the real Steam client before opening invitations");
-            friends = interface("SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017");
+            friends = sdk_interface("SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017");
             enabled = symbol<bool (*)(void*)>("SteamAPI_ISteamUtils_IsOverlayEnabled");
             invite = symbol<void (*)(void*, std::uint64_t)>("SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog");
             symbol<void (*)()>("SteamAPI_ManualDispatch_Init")();
@@ -182,6 +192,7 @@ class SteamOverlay
             frame = symbol<void (*)(int)>("SteamAPI_ManualDispatch_RunFrame");
             next = symbol<bool (*)(int, Callback*)>("SteamAPI_ManualDispatch_GetNextCallback");
             free_callback = symbol<void (*)(int)>("SteamAPI_ManualDispatch_FreeLastCallback");
+            call_result = symbol<bool (*)(int,std::uint64_t,void*,int,int,bool*)>("SteamAPI_ManualDispatch_GetAPICallResult");
             previous_overlay_game_id = environment.values.back();
             SetEnvironmentVariableW(L"SteamOverlayGameId", L"480");
             environment.keep_overlay_game_id = true;
@@ -194,7 +205,15 @@ class SteamOverlay
         }
     }
 
+protected:
+    std::mutex& access_mutex() override { return mutex; }
+    HMODULE sdk_module() override { return initialized ? module : nullptr; }
 public:
+    std::optional<CallResult> take_result(std::uint64_t handle) override
+    {
+        std::scoped_lock lock(mutex);
+        return call_results.take(handle);
+    }
     ~SteamOverlay() { close_unlocked(); }
     // Prime only the graphics hooks before Unreal starts. Loading a second Steam
     // API DLL here could break the game's delayed SDK imports, so defer the SDK.
@@ -206,7 +225,7 @@ public:
         load_renderer(directory);
     }
     // Public initialization also supports a standalone SDK smoke check without opening UI.
-    void initialize(const std::filesystem::path& runtime)
+    void initialize(const std::filesystem::path& runtime) override
     {
         std::scoped_lock lock(mutex);
         initialize_unlocked(runtime);
@@ -244,6 +263,11 @@ public:
             // GameLobbyJoinRequested_t contains lobby ID and inviter SteamID.
             if (callback.event == 333 && callback.size == 16 && callback.data)
                 std::memcpy(&lobby, callback.data, sizeof(lobby));
+            if (callback.event==703 && callback.size==16 && callback.data)
+            {
+                call_results.complete(callback.data,callback.size,[&](std::uint64_t handle,void* buffer,int size,int event,bool* failed)
+                    { return call_result(pipe,handle,buffer,size,event,failed); });
+            }
             free_callback(pipe);
         }
         return lobby;
