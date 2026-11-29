@@ -63,16 +63,16 @@ public:
         { font(property(api.object_property(widget, name), L"Font"), asset); };
         for (auto* name : {L"Title",L"StatusText",L"NoticeText",L"PageTitle",L"SessionDetail",
                            L"PlayersHint",L"PlayersDetail",L"NameNotice",L"SkinTitle",L"SkinHint",
-                           L"NameCaption",L"SteamAddressCaption",L"SteamRoomCaption",L"LanAddressCaption",L"LanRoomCaption"})
+                           L"NameCaption",L"LanAddressCaption",L"LanRoomCaption"})
             label(name);
-        for (int id : {1,21,22,23,31,32,33,34,35,36,37,38,39,40,41,51,52,53})
+        for (int id : {1,21,22,23,33,34,36,39,40,41,51,52,53})
             label((L"LabelAction"+std::to_wstring(id)).c_str());
         for (int i=0;i<7;++i)
         {
             label((L"ItemLabel"+std::to_wstring(i)).c_str());
             label((L"TeleportLabel"+std::to_wstring(i)).c_str());
         }
-        for (auto* name : {L"NameInput",L"SteamRoomInput",L"SteamAddressInput",L"LanRoomInput",L"LanAddressInput"})
+        for (auto* name : {L"NameInput",L"LanRoomInput",L"LanAddressInput"})
             font(member(property(api.object_property(widget,name),L"WidgetStyle"),
                         L"/Script/SlateCore.EditableTextBoxStyle",L"Font"),asset);
 

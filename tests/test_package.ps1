@@ -59,7 +59,7 @@ try {
     Assert-DllPdbPath (Join-Path $Root 'dist\AHGhostCoopNative.dll')
     New-Item -ItemType Directory -Path $Fixture -Force | Out-Null
     foreach ($Directory in @('tools','mod','assets')) { Copy-Item -LiteralPath (Join-Path $Root $Directory) -Destination $Fixture -Recurse }
-    foreach ($Name in @('README.md','LICENSE','THIRD_PARTY_NOTICES.md','Install.cmd','Host.cmd','Join.cmd','Diagnostics.cmd','SteamHost.cmd','SteamJoin.cmd')) {
+    foreach ($Name in @('README.md','LICENSE','THIRD_PARTY_NOTICES.md','Install.cmd','Host.cmd','Join.cmd','Diagnostics.cmd','DiagnoseStartup.cmd')) {
         Copy-Item -LiteralPath (Join-Path $Root $Name) -Destination $Fixture
     }
     foreach ($Relative in @('native/vendor/minhook-1.3.4/LICENSE.txt','native/vendor/quaternius/LICENSE.txt',
@@ -72,15 +72,14 @@ try {
     foreach ($Extension in @('dll','pdb','map')) { Copy-Item -LiteralPath (Join-Path $Root "dist\AHGhostCoopNative.$Extension") -Destination (Join-Path $Fixture 'dist') }
     foreach ($Relative in @('server/private.py','runtime/python/python.exe','runtime/python/python313.dll','runtime/python/python313.zip',
         'mod/AHGhostCoop/state/private.tsv','tools/private.ps1','assets/gameplay/demo.gif')) { Write-FixtureFile $Relative 'Must not ship' }
-    foreach ($Name in @('steam_api64.dll','SOURCE.json','Steamworks.NET-LICENSE.txt')) { Write-FixtureFile ('runtime/steam/'+$Name) 'SDK fixture' }
     $Packager=Join-Path $Fixture 'tools/package.ps1'
     & $Packager -ArchivePath $Archive | Out-Null
     $Zip=[IO.Compression.ZipFile]::OpenRead($Archive)
     try {
         $Entries=@($Zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
         foreach ($Name in @('Install.cmd','README.md','tools/install.ps1','tools/start.ps1','dist/AHGhostCoopNative.dll',
-            'dist/AHGhostCoopNavigation_P.pak','runtime/steam/steam_api64.dll','runtime/steam/ahg_steam_api64.dll',
-            'runtime/steam/Steamworks.NET-LICENSE.txt','mod/AHGhostCoop/Scripts/main.lua','licenses/nlohmann-json-LICENSE.txt')) {
+            'DiagnoseStartup.cmd','tools/diagnose_startup.ps1',
+            'dist/AHGhostCoopNavigation_P.pak','mod/AHGhostCoop/Scripts/main.lua','licenses/nlohmann-json-LICENSE.txt')) {
             Assert ($Entries -contains "AHGhostCoop/$Name") "Missing native release file: $Name"
         }
         Assert (!($Entries -match '(?i)\.(exe|py|pyc|pyd|gif|pdb|map)$|/(server|state|python|__pycache__)/')) 'Python, EXE or development files entered native archive'
@@ -99,11 +98,19 @@ try {
         Assert ($null -ne $Zip.GetEntry('AHGhostCoop-symbols/AHGhostCoopNative.pdb')) 'Separate PDB missing'
         Assert ((Read-ZipText $Zip 'AHGhostCoop-symbols/DLL-SHA256.txt').StartsWith((Get-FileHash $Dll).Hash)) 'Debug symbols do not match DLL'
     } finally { $Zip.Dispose() }
+    foreach ($Relative in @('runtime/steam/steam_api64.dll','runtime/steam/ahg_steam_api64.dll','SteamHost.cmd','SteamJoin.cmd')) {
+        Write-FixtureFile $Relative 'Old Steam files in a build workspace'
+    }
+    & $Packager -ArchivePath $Archive | Out-Null
+    $Zip=[IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        Assert (!($Zip.Entries.FullName -match '(?i)/runtime/steam/|/Steam(Host|Join)\.cmd$')) 'Old Steam files entered native archive'
+    } finally { $Zip.Dispose() }
     $Before=(Get-FileHash $Archive).Hash
-    Remove-Item -LiteralPath (Join-Path $Fixture 'runtime/steam/steam_api64.dll')
-    Assert-Rejected { & $Packager -ArchivePath $Archive } 'Steam dependency missing'
+    Remove-Item -LiteralPath (Join-Path $Fixture 'dist/AHGhostCoopNavigation_P.pak')
+    Assert-Rejected { & $Packager -ArchivePath $Archive } 'Build artifact missing'
     Assert ((Get-FileHash $Archive).Hash -eq $Before) 'Failed package build replaced release'
-    Write-Host 'Native release tests passed: no interpreter, Python scripts or EXE files; SDK required; licenses and matching symbols preserved.'
+    Write-Host 'Native release tests passed: LAN package excludes legacy Steam files, Python and game dependencies; licenses and matching symbols included.'
 } finally {
     $Resolved=[IO.Path]::GetFullPath($Temp)
     $Parent=[IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')+'\'

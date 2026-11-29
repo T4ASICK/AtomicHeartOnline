@@ -4,9 +4,27 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include "ghost/core/combat_state.hpp"
 
 namespace ghost
 {
+enum class WeaponSurface { Original, Opaque, Textured, MatteMetal };
+
+inline constexpr WeaponSurface weapon_surface(unsigned id, std::wstring_view base,
+                                             unsigned blend_mode, bool instance)
+{
+    if (base == L"M_Metal_Chrome")
+        return WeaponSurface::MatteMetal;
+    // UE4 orders opaque and masked before the translucent blend modes.
+    if (id == static_cast<unsigned>(WeaponId::Dominator) || blend_mode > 1 ||
+        base == L"M_Klusha_PolimerIndicator")
+        return WeaponSurface::Opaque;
+    // These masters contain first-person vertex and pixel-depth effects.
+    if (base == L"M_Skeletal_Simple" || base == L"M_Outdated_PropsSkelet")
+        return instance ? WeaponSurface::Textured : WeaponSurface::Opaque;
+    return WeaponSurface::Original;
+}
+
 // Fixed cosmetic-only assets observed in the installed normal-weapon Blueprint
 // imports. Evidence: local/combat-weapon-imports.json and
 // local/combat-weapon-mesh-skeletons.json. No gameplay classes or supplied paths.
@@ -150,7 +168,118 @@ inline constexpr std::array<WeaponMesh, 5> weapon_meshes_secateur{{
      L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", true},
 }};
 
-inline constexpr std::array<WeaponAssets, 14> cosmetic_weapons{{
+// DLC2 bases for Railgun/Krepysh already contain the complete assembly.
+// Some DLC4 pieces have different bind skeletons despite sharing a Skeleton
+// asset; keep those in their own reference pose instead of copying master pose.
+inline constexpr std::array<WeaponMesh, 4> weapon_meshes_kuzmich{{
+    {L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SK_Kuzmich_Base01.SK_Kuzmich_Base01",
+     L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SKEL_Kuzmich.SKEL_Kuzmich", false},
+    {L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SK_Kuzmich_Barrel01.SK_Kuzmich_Barrel01",
+     L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SKEL_Kuzmich.SKEL_Kuzmich", true},
+    {L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SK_Kuzmich_Butt02.SK_Kuzmich_Butt02",
+     L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SKEL_Kuzmich.SKEL_Kuzmich", true},
+    {L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SK_Kuzmich_Magazine01.SK_Kuzmich_Magazine01",
+     L"/Game/DLC3/Development/WeaponAssets/Kuzmich/SKEL_Kuzmich.SKEL_Kuzmich", true},
+}};
+
+inline constexpr std::array<WeaponMesh, 3> weapon_meshes_gromoverzhec{{
+    {L"/Game/DLC3/Development/WeaponAssets/Gromoverzec/SK_Gromoverzec_Base02.SK_Gromoverzec_Base02",
+     L"/Game/DLC3/Development/WeaponAssets/Gromoverzec/SKEL_Gromoverzec.SKEL_Gromoverzec", false},
+    {L"/Game/DLC3/Development/WeaponAssets/Gromoverzec/SK_Gromoverzec_Blade02.SK_Gromoverzec_Blade02",
+     L"/Game/DLC3/Development/WeaponAssets/Gromoverzec/SKEL_Gromoverzec.SKEL_Gromoverzec", false},
+    {L"/Game/DLC3/Development/WeaponAssets/Gromoverzec/SK_Gromoverzec_Grip02.SK_Gromoverzec_Grip02",
+     L"/Game/DLC3/Development/WeaponAssets/Gromoverzec/SKEL_Gromoverzec.SKEL_Gromoverzec", false},
+}};
+
+inline constexpr std::array<WeaponMesh, 5> weapon_meshes_ak47_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_AK_Limbo_Base.SK_AK_Limbo_Base",
+     L"/Game/Development/Weapons/AK-47/SKEL_AK47_02.SKEL_AK47_02", false},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_AK_Limbo_Barrels01.SK_AK_Limbo_Barrels01",
+     L"/Game/Development/Weapons/AK-47/SKEL_AK47_02.SKEL_AK47_02", true},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_AK_Limbo_Handle01.SK_AK_Limbo_Handle01",
+     L"/Game/Development/Weapons/AK-47/SKEL_AK47_02.SKEL_AK47_02", true},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_AK_Limbo_Magazine.SK_AK_Limbo_Magazine",
+     L"/Game/Development/Weapons/AK-47/SKEL_AK47_02.SKEL_AK47_02", false, L"mag_jnt"},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_AK_Limbo_Reciever01.SK_AK_Limbo_Reciever01",
+     L"/Game/Development/Weapons/AK-47/SKEL_AK47_02.SKEL_AK47_02", true},
+}};
+
+inline constexpr std::array<WeaponMesh, 4> weapon_meshes_pm_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_PM_Limbo_Base.SK_PM_Limbo_Base",
+     L"/Game/Development/Weapons/PM/SKEL_PM.SKEL_PM", false},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_PM_Limbo_Barrel01.SK_PM_Limbo_Barrel01",
+     L"/Game/Development/Weapons/PM/SKEL_PM.SKEL_PM", true},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_PM_Limbo_Magazine01.SK_PM_Limbo_Magazine01",
+     L"/Game/Development/Weapons/PM/SKEL_PM_Mag.SKEL_PM_Mag", false, L"mag_jnt"},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_PM_Limbo_Reciever01.SK_PM_Limbo_Reciever01",
+     L"/Game/Development/Weapons/PM/SKEL_PM.SKEL_PM", true},
+}};
+
+inline constexpr std::array<WeaponMesh, 5> weapon_meshes_ks23_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_ShotgunKS23_Limbo_Base.SK_ShotgunKS23_Limbo_Base",
+     L"/Game/Development/Weapons/Shotgun/SKEL_ShotgunKS23.SKEL_ShotgunKS23", false},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_ShotgunKS23_Limbo_Barrel01.SK_ShotgunKS23_Limbo_Barrel01",
+     L"/Game/Development/Weapons/Shotgun/SKEL_ShotgunKS23.SKEL_ShotgunKS23", true},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_ShotgunKS23_Limbo_Forestock.SK_ShotgunKS23_Limbo_Forestock",
+     L"/Game/Development/Weapons/Shotgun/SKEL_ShotgunKS23.SKEL_ShotgunKS23", true},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_ShotgunKS23_Limbo_Handle01.SK_ShotgunKS23_Limbo_Handle01",
+     L"/Game/Development/Weapons/Shotgun/SKEL_ShotgunKS23.SKEL_ShotgunKS23", true},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_ShotgunKS23_Limbo_Reciever01.SK_ShotgunKS23_Limbo_Reciever01",
+     L"/Game/Development/Weapons/Shotgun/SKEL_ShotgunKS23.SKEL_ShotgunKS23", true},
+}};
+
+inline constexpr std::array<WeaponMesh, 1> weapon_meshes_railgun_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_Railgun_Limbo.SK_Railgun_Limbo",
+     L"/Game/Development/Weapons/Railgun/SKEL_Railgun.SKEL_Railgun", false},
+}};
+
+inline constexpr std::array<WeaponMesh, 1> weapon_meshes_fatboy_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_Krepysh_Limbo.SK_Krepysh_Limbo",
+     L"/Game/Development/Weapons/Krepysh/SKEL_Krepysh.SKEL_Krepysh", false},
+}};
+
+inline constexpr std::array<WeaponMesh, 2> weapon_meshes_pashtet_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_Pashtet_Limbo_Base.SK_Pashtet_Limbo_Base",
+     L"/Game/Development/Weapons/Pashtet/SKEL_Pashtet.SKEL_Pashtet", false},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_Pashtet_Limbo_Blade01.SK_Pashtet_Limbo_Blade01",
+     L"/Game/Development/Weapons/Pashtet/SKEL_Pashtet.SKEL_Pashtet", true},
+}};
+
+inline constexpr std::array<WeaponMesh, 1> weapon_meshes_shved_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_Shved_Limbo_Base.SK_Shved_Limbo_Base",
+     L"/Game/Development/Weapons/Shved/SK_Shved_Base_Skeleton.SK_Shved_Base_Skeleton", false},
+}};
+
+inline constexpr std::array<WeaponMesh, 2> weapon_meshes_zvezdochka_limbo{{
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_Zvezdochka_Limbo_Base.SK_Zvezdochka_Limbo_Base",
+     L"/Game/Development/Weapons/Zvezdochka/SKEL_Zvezdochka.SKEL_Zvezdochka", false},
+    {L"/Game/DLC2/Development/LimboWeapon/SkeletalMeshes/SK_Zvezdochka_Limbo_Handle.SK_Zvezdochka_Limbo_Handle",
+     L"/Game/Development/Weapons/Zvezdochka/SKEL_Zvezdochka.SKEL_Zvezdochka", false},
+}};
+
+inline constexpr std::array<WeaponMesh, 3> weapon_meshes_klusha_dlc4{{
+    {L"/Game/DLC4/Core/Weapons/Melee/Klusha/Meshes/SK_KlushaDLC4_Handle.SK_KlushaDLC4_Handle",
+     L"/Game/Development/Weapons/Klusha/SKEL_Klusha.SKEL_Klusha", false},
+    {L"/Game/DLC4/Core/Weapons/Melee/Klusha/Meshes/SK_KlushaDLC4_Blades_2.SK_KlushaDLC4_Blades_2",
+     L"/Game/Development/Weapons/Klusha/SKEL_Klusha.SKEL_Klusha", false},
+    {L"/Game/DLC4/Core/Weapons/Melee/Klusha/Meshes/SK_KlushaDLC4_Upgrade_2.SK_KlushaDLC4_Upgrade_2",
+     L"/Game/Development/Weapons/Klusha/SKEL_Klusha.SKEL_Klusha", false},
+}};
+
+inline constexpr std::array<WeaponMesh, 5> weapon_meshes_secateur_dlc4{{
+    {L"/Game/DLC4/Core/Weapons/Range/Plasmagun/Meshes/SK_Plasmagun_Base_DLC4.SK_Plasmagun_Base_DLC4",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", false},
+    {L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SK_Plasmagun_Handle.SK_Plasmagun_Handle",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", false},
+    {L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SK_Plasmagun_Magazine01.SK_Plasmagun_Magazine01",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", false},
+    {L"/Game/DLC4/Core/Weapons/Range/Plasmagun/Meshes/SK_Plasmagun_Barrel02_DLC4.SK_Plasmagun_Barrel02_DLC4",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", false},
+    {L"/Game/DLC4/Core/Weapons/Range/Plasmagun/Meshes/SK_Plasmagun_Cutter02_DLC4.SK_Plasmagun_Cutter02_DLC4",
+     L"/Game/DLC/Core/Weapons/Range/Plasmagun/Development/SKEL_Plasmagun.SKEL_Plasmagun", true},
+}};
+
+inline constexpr std::array<WeaponAssets, 26> cosmetic_weapons{{
     {1, "AK47", weapon_meshes_ak47},
     {2, "PM", weapon_meshes_pm},
     {3, "KS23", weapon_meshes_ks23},
@@ -165,6 +294,18 @@ inline constexpr std::array<WeaponAssets, 14> cosmetic_weapons{{
     {12, "Fox", weapon_meshes_fox},
     {14, "Klusha", weapon_meshes_klusha},
     {15, "Secateur", weapon_meshes_secateur},
+    {16, "Kuzmich", weapon_meshes_kuzmich},
+    {17, "Gromoverzhec", weapon_meshes_gromoverzhec},
+    {18, "Ak47Limbo", weapon_meshes_ak47_limbo},
+    {19, "PmLimbo", weapon_meshes_pm_limbo},
+    {20, "Ks23Limbo", weapon_meshes_ks23_limbo},
+    {21, "RailgunLimbo", weapon_meshes_railgun_limbo},
+    {22, "FatboyLimbo", weapon_meshes_fatboy_limbo},
+    {23, "PashtetLimbo", weapon_meshes_pashtet_limbo},
+    {24, "ShvedLimbo", weapon_meshes_shved_limbo},
+    {25, "ZvezdochkaLimbo", weapon_meshes_zvezdochka_limbo},
+    {26, "KlushaDlc4", weapon_meshes_klusha_dlc4},
+    {27, "SecateurDlc4", weapon_meshes_secateur_dlc4},
 }};
 
 inline constexpr const WeaponAssets* weapon_assets(std::uint8_t id)
@@ -181,6 +322,18 @@ static_assert(weapon_meshes_ak47.size() + weapon_meshes_pm.size() + weapon_meshe
                   weapon_meshes_pashtet.size() + weapon_meshes_shved.size() +
                   weapon_meshes_snowball.size() + weapon_meshes_zvezdochka.size() +
                   weapon_meshes_fox.size() + weapon_meshes_klusha.size() +
-                  weapon_meshes_secateur.size() ==
-              39);
+                  weapon_meshes_secateur.size() +
+                  weapon_meshes_kuzmich.size() +
+                  weapon_meshes_gromoverzhec.size() +
+                  weapon_meshes_ak47_limbo.size() +
+                  weapon_meshes_pm_limbo.size() +
+                  weapon_meshes_ks23_limbo.size() +
+                  weapon_meshes_railgun_limbo.size() +
+                  weapon_meshes_fatboy_limbo.size() +
+                  weapon_meshes_pashtet_limbo.size() +
+                  weapon_meshes_shved_limbo.size() +
+                  weapon_meshes_zvezdochka_limbo.size() +
+                  weapon_meshes_klusha_dlc4.size() +
+                  weapon_meshes_secateur_dlc4.size() ==
+              75);
 } // namespace ghost

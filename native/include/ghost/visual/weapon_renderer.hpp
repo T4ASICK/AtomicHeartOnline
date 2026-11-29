@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -17,6 +18,59 @@ class WeaponRenderer
     ue::Reflection& reflection;
     VisualResources& resources;
 
+    void apply_world_materials(ue::Object* component, unsigned id)
+    {
+        Call slots(reflection, L"/Script/Engine.PrimitiveComponent:GetNumMaterials");
+        slots.run(component);
+        const int count = slots.get<int>();
+        if (count < 0 || count > 32)
+            throw std::runtime_error("unsupported weapon material slots");
+        for (int i = 0; i < count; ++i)
+        {
+            Call material(reflection, L"/Script/Engine.PrimitiveComponent:GetMaterial");
+            material.set(L"ElementIndex", i).run(component);
+            auto* source = material.get<ue::Object*>();
+            if (!source)
+                continue;
+            Call master(reflection, L"/Script/Engine.MaterialInterface:GetBaseMaterial");
+            master.run(source);
+            auto* base = master.get<ue::Object*>();
+            const auto surface = base ? weapon_surface(id, api.get_name(base),
+                api.read_property<unsigned char>(base, L"BlendMode"), source != base) : WeaponSurface::Opaque;
+            if (surface == WeaponSurface::Original)
+                continue;
+            auto* opaque = resources.asset(L"/Game/Mods/AHGhostCoopNavigation/"
+                                           L"M_GhostWeaponOpaque.M_GhostWeaponOpaque");
+            if (surface == WeaponSurface::Opaque)
+            {
+                Call set(reflection, L"/Script/Engine.PrimitiveComponent:SetMaterial");
+                set.set(L"ElementIndex", i).set(L"Material", opaque).run(component);
+                continue;
+            }
+            Call create(reflection, L"/Script/Engine.PrimitiveComponent:CreateDynamicMaterialInstance");
+            create.set(L"ElementIndex", i).set(L"SourceMaterial", opaque).run(component);
+            auto* instance = create.get<ue::Object*>();
+            if (!instance)
+                throw std::runtime_error("weapon world material creation failed");
+            if (surface == WeaponSurface::MatteMetal)
+            {
+                ue::Name tint;
+                api.name_ctor(&tint, L"FallbackColor", 1, nullptr);
+                Call color(reflection, L"/Script/Engine.MaterialInstanceDynamic:SetVectorParameterValue");
+                color.set(L"ParameterName", tint)
+                    .set(L"Value", std::array<float, 4>{.28f, .30f, .32f, 1.0f})
+                    .run(instance);
+                continue;
+            }
+            Call copy(reflection, L"/Script/Engine.MaterialInstanceDynamic:CopyParameterOverrides");
+            copy.set(L"MaterialInstance", source).run(instance);
+            ue::Name use_textures;
+            api.name_ctor(&use_textures, L"UseOriginalTextures", 1, nullptr);
+            Call use(reflection, L"/Script/Engine.MaterialInstanceDynamic:SetScalarParameterValue");
+            use.set(L"ParameterName", use_textures).set(L"Value", 1.0f).run(instance);
+        }
+    }
+
 public:
     WeaponRenderer(ue::Api& a, ue::Reflection& r, VisualResources& cache)
         : api(a), reflection(r), resources(cache)
@@ -32,15 +86,21 @@ public:
             }
         visual.weapon_parts.clear();
     }
-    void update(Visual& visual, const CombatState& state)
+    void update(Visual& visual, const CombatState& state, double now)
     {
         const auto& pose = visual.procedural.presentation;
-        const unsigned wanted = pose && pose->weapon_visible && pose->weapon_id == state.weapon &&
-                                        state.calibrated && supported_weapon(state.weapon)
+        const unsigned wanted = visual.procedural.requested_pose_valid && pose &&
+                                        pose->weapon_visible && pose->weapon_id == state.weapon &&
+                                        supported_weapon(state.weapon)
                                     ? state.weapon
                                     : 0;
-        if (wanted != visual.weapon_kind)
+        const bool changed = wanted != visual.weapon_kind;
+        const bool missing = wanted && (visual.weapon_parts.empty() ||
+            std::any_of(visual.weapon_parts.begin(), visual.weapon_parts.end(),
+                        [&](const auto& part) { return !api.weak_get(&part.component); }));
+        if (changed || (missing && visual.weapon_retry.ready(now)))
         {
+            if (changed) visual.weapon_retry.reset();
             clear(visual);
             visual.weapon_kind = wanted;
             visual.weapon_error.clear();
@@ -76,28 +136,7 @@ public:
                         Call set_mesh(reflection,
                                       L"/Script/Engine.SkinnedMeshComponent:SetSkeletalMesh");
                         set_mesh.set(L"NewMesh", mesh).set(L"bReinitPose", true).run(component);
-                        if (wanted == 5)
-                        {
-                            // The first-person energy surface is unsuitable for
-                            // a world-space peer: use a depth-tested opaque skin.
-                            auto* opaque =
-                                resources.asset(L"/Game/Mods/AHGhostCoopNavigation/"
-                                                L"M_GhostWeaponOpaque.M_GhostWeaponOpaque");
-                            Call slots(reflection,
-                                       L"/Script/Engine.PrimitiveComponent:GetNumMaterials");
-                            slots.run(component);
-                            const int count = slots.get<int>();
-                            if (count < 1 || count > 32)
-                                throw std::runtime_error("unsupported Dominator material slots");
-                            for (int i = 0; i < count; ++i)
-                            {
-                                Call material(reflection,
-                                              L"/Script/Engine.PrimitiveComponent:SetMaterial");
-                                material.set(L"ElementIndex", i)
-                                    .set(L"Material", opaque)
-                                    .run(component);
-                            }
-                        }
+                        apply_world_materials(component, wanted);
                         if (!piece.attachment_bone.empty())
                         {
                             if (!base || piece.follow_base_pose)
@@ -140,35 +179,26 @@ public:
                         if (!base)
                             base = component;
                     }
+                    visual.weapon_retry.reset();
                 }
                 catch (const std::exception& error)
                 {
                     clear(visual);
                     visual.weapon_error = error.what();
+                    visual.weapon_retry.failed(now);
                 }
             }
         }
-        if (!visual.procedural.presentation)
+        if (!wanted)
             return;
-        const auto& frame = visual.procedural.presentation->weapon;
+        const auto& frame = pose->weapon;
+        const float scale = weapon_visual_scale(wanted);
         for (const auto& part : visual.weapon_parts)
             if (auto* component = api.weak_get(&part.component))
             {
-                const auto position = frame.p + gait::rotate(frame.q, part.attachment.p);
-                const auto rotation = frame.q * part.attachment.q;
-                ue::Transform transform;
-                transform.translation[0] = position.x;
-                transform.translation[1] = position.y;
-                transform.translation[2] = position.z;
-                transform.rotation[0] = rotation.x;
-                transform.rotation[1] = rotation.y;
-                transform.rotation[2] = rotation.z;
-                transform.rotation[3] = rotation.w;
-                const float scale = weapon_visual_scale(visual.weapon_kind);
-                transform.scale[0] = transform.scale[1] = transform.scale[2] = scale;
                 Call move_part(reflection,
                                L"/Script/Engine.SceneComponent:K2_SetRelativeTransform");
-                move_part.set(L"NewTransform", transform)
+                move_part.set(L"NewTransform", weapon_part_transform(frame, part.attachment, scale))
                     .set(L"bSweep", false)
                     .set(L"bTeleport", true)
                     .run(component);

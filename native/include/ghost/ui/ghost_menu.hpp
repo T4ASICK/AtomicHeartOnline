@@ -5,7 +5,6 @@
 #include <vector>
 #include <map>
 #include "ghost/ui/menu_session.hpp"
-#include "ghost/platform/clipboard.hpp"
 #include "ghost/visual/ghost_tag.hpp"
 #include "ghost/ui/menu_layout.hpp"
 #include "ghost/ui/menu_fonts.hpp"
@@ -18,7 +17,7 @@ class ModMenu
     ue::Reflection& reflection;
     ue::Weak widget, owner;
     int page{};
-    bool lan{}, joining{}, advanced{}, profile_initialized{};
+    bool joining{}, profile_initialized{};
     std::array<std::string, 7> peer_ids{};
     std::string profile_name, form_error;
     double pending_until{};
@@ -158,7 +157,6 @@ class ModMenu
 
 public:
     std::string selected_peer, network_command;
-    bool invite_requested{};
     ModMenu(ue::Api& a, ue::Reflection& r) : api(a), reflection(r) {}
     bool open() const
     {
@@ -214,6 +212,10 @@ public:
         widget = api.weak(object);
         owner = api.weak(controller);
         MenuFonts(api).apply(object);
+        // Hide obsolete controls if this DLL is used with an older navigation PAK.
+        for (const auto* name : {L"ModeRow",L"SteamAddressRow",L"SteamRoomRow",L"ActionRow35",
+                                 L"ActionRow37",L"ActionRow38"})
+            if (api.object_property(object,name)) visible(object,name,false);
         // Override the gameplay cursor while hovering this menu. Text fields may
         // still request their own text cursor; removing the menu restores gameplay.
         ue::Reflection::Call cursor(reflection, L"/Script/UMG.Widget:SetCursor");
@@ -236,7 +238,7 @@ public:
                const std::string& world,double now,CharacterModel skin,bool players_visible,
                const std::string& action_notice)
     {
-        selected_peer.clear(); network_command.clear(); invite_requested=false;
+        selected_peer.clear(); network_command.clear();
         auto* object=api.weak_get(&widget);
         if (!object) return 0;
         if (now>=next_layout_check)
@@ -260,7 +262,6 @@ public:
         if (request==1) { close(); return 1; }
         const bool active=session.active();
         const bool idle=service_ready && !active && now>=pending_until;
-        if (active) lan=session.mode=="lan";
         int result=0;
         const int previous_page=page;
         try
@@ -269,25 +270,14 @@ public:
             if (request>=21 && request<=23) page=request-21;
             if (page==0)
             {
-                if (idle && (request==31 || request==32)) lan=request==32;
                 if (idle && (request==33 || request==34)) joining=request==34;
-                if (idle && !lan && request==35) advanced=!advanced;
                 if (idle && request==36)
                 {
-                    const std::string verb=lan ? (joining ? "lan_join" : "lan_host") :
-                                                            (joining ? "steam_join" : "steam_host");
-                    const auto room=lan ? input(L"LanRoomInput") : advanced ? input(L"SteamRoomInput") : "";
-                    const auto address=joining ? input(lan ? L"LanAddressInput" : L"SteamAddressInput") : "";
+                    const std::string verb=joining ? "lan_join" : "lan_host";
+                    const auto room=input(L"LanRoomInput");
+                    const auto address=joining ? input(L"LanAddressInput") : "";
                     network_command=verb+"\t"+session.name+"\t"+room+"\t"+address;
                     pending_until=now+1;
-                }
-                if (service_ready && session.mode=="steam" && session.phase=="connected" && request==37)
-                    invite_requested=true;
-                if (service_ready && session.mode=="steam" && session.lobby && request==38)
-                {
-                    if (!platform::copy_clipboard(std::to_wstring(session.lobby)))
-                        throw std::invalid_argument("Не удалось скопировать ID. Повторите попытку.");
-                    form_error="ID лобби скопирован";
                 }
                 if (service_ready && active && request==39 && now>=pending_until)
                 {
@@ -329,24 +319,15 @@ public:
         label(object,L"PageTitle",page==0 ? "СЕССИЯ" : page==1 ? "ИГРОКИ" : "КАСТОМИЗАЦИЯ");
         if (page==0)
         {
-            control(object,31,true,idle,"Steam",!lan);
-            control(object,32,true,idle,"LAN",lan);
             visible(object,L"IntentRow",!active);
             control(object,33,!active,idle,"Создать",!joining);
             control(object,34,!active,idle,"Подключиться",joining);
-            visible(object,L"SteamAddressRow",!active && !lan && joining);
-            visible(object,L"LanAddressRow",!active && lan && joining);
-            visible(object,L"LanRoomRow",!active && lan);
-            visible(object,L"SteamRoomRow",!active && !lan && advanced);
-            control(object,35,!active && !lan,idle,advanced ? "− Код комнаты (необязательно)" : "+ Код комнаты (необязательно)");
-            control(object,36,!active,idle,joining ? "ПОДКЛЮЧИТЬСЯ" : lan ? "СОЗДАТЬ LAN-СЕРВЕР" : "СОЗДАТЬ ЛОББИ");
-            const bool steam_connected=session.mode=="steam" && session.phase=="connected";
-            control(object,37,steam_connected,service_ready,"Пригласить друга через Steam");
-            control(object,38,steam_connected,service_ready,"Скопировать ID лобби");
+            visible(object,L"LanAddressRow",!active && joining);
+            visible(object,L"LanRoomRow",!active);
+            control(object,36,!active,idle,joining ? "ПОДКЛЮЧИТЬСЯ" : "СОЗДАТЬ LAN-СЕРВЕР");
             control(object,39,active,service_ready && now>=pending_until,"Покинуть сессию");
-            const auto detail=active ? session.details+(session.lobby ? "  ID лобби: "+std::to_string(session.lobby) : "") :
-                lan ? (joining ? "Введите адрес хоста и общий код комнаты." : "Задайте код комнаты. Передайте другу код и свой IP.") :
-                      (joining ? "Введите ID лобби друга или примите приглашение в Steam." : "Создайте лобби, затем пригласите друга через Steam.");
+            const auto detail=active ? session.details :
+                joining ? "Введите адрес хоста и общий код комнаты." : "Задайте код комнаты. Передайте другу код и свой IP.";
             label(object,L"SessionDetail",detail);
         }
         else if (page==1)

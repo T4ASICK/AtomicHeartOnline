@@ -173,15 +173,18 @@ class AfterimageRenderer
         }
         for (std::size_t i = 0; i < copy.weapons.size(); ++i)
         {
-            auto* source = api.weak_get(&visual.weapon_parts[i].component);
+            const auto& source_part = visual.weapon_parts[i];
+            auto* source = api.weak_get(&source_part.component);
             auto* part = api.weak_get(&copy.weapons[i]);
             if (!source || !part)
                 throw std::runtime_error("afterimage weapon component expired");
             snapshot_component_pose(reflection, source, part);
-            Call world(reflection, L"/Script/Engine.SceneComponent:K2_GetComponentToWorld");
-            world.run(source);
-            Call move(reflection, L"/Script/Engine.SceneComponent:K2_SetWorldTransform");
-            move.set(L"NewTransform", world.get<ue::Transform>())
+            // Body and parts use the same actor-relative pose for this capture.
+            Call move(reflection, L"/Script/Engine.SceneComponent:K2_SetRelativeTransform");
+            move.set(L"NewTransform",
+                     weapon_part_transform(visual.procedural.presentation.value().weapon,
+                                           source_part.attachment,
+                                           weapon_visual_scale(visual.weapon_kind)))
                 .set(L"bSweep", false)
                 .set(L"bTeleport", true)
                 .run(part);

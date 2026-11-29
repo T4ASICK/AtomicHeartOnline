@@ -1,7 +1,6 @@
 """Black-box C++ session tests. Python only drives fixtures and checks wire bytes.
 
-All clients and the real LAN relay run in native test processes. No Steam accounts,
-installed game files, or legacy networking implementation are used.
+All clients and the LAN relay run in native test processes using loopback UDP.
 """
 import hashlib
 import hmac
@@ -181,7 +180,7 @@ class NativeProcessTests(unittest.TestCase):
         self.assertEqual(profile, dict(version=1, name=renamed))
         self.clients[1]['producing'] = False
         self.wait_for(lambda: self.count_is((0,), 0))
-        self.assertEqual(self.menu(0)[3:6], ['2', '0', '1'], 'Missing pawn removed lobby membership')
+        self.assertEqual(self.menu(0)[3:6], ['2', '0', '1'], 'Missing pawn removed room membership')
         self.clients[1]['producing'] = True
         self.wait_for(lambda: self.count_is((0,), 1))
         self.stop(1)
@@ -191,6 +190,17 @@ class NativeProcessTests(unittest.TestCase):
         self.wait_for(lambda: self.count_is((0, 1), 1))
         self.assertEqual(self.remote(0)[0][1], renamed, 'Saved nickname lost after process restart')
         self.assertNotEqual(self.remote(0)[0][0], identity, 'Restart reused a stale connection identity')
+
+    def test_all_dlc_weapon_ids_survive_live_equipment_switches(self):
+        self.spawn(0, host=True)
+        self.spawn(1)
+        self.wait_for(lambda: self.count_is((0, 1), 1))
+        for weapon in (2, 3, *range(14, 28)):
+            with self.subTest(weapon=weapon):
+                self.clients[1]['weapon'] = weapon
+                self.wait_for(lambda: self.count_is((0,), 1) and int(self.remote(0)[0][12]) == weapon)
+                self.assertEqual(list(map(float, self.remote(0)[0][19:37])), GRIP)
+                self.assertEqual(self.remote(0)[0][37], self.clients[1]['skin'])
 
     def test_eight_native_clients_reject_ninth_expire_and_rejoin(self):
         self.spawn(0, host=True)

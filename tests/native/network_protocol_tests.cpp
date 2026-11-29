@@ -10,7 +10,7 @@ static void validation()
         {"p",{nan,0,0}},{"p",{1e9,0,0}},{"v",{0,inf,0}},{"v",{0,100001,0}},
         {"yaw",true},{"yaw",inf},{"yaw",36001},{"seq",true},{"seq",0},{"seq",-1},{"seq",1.0},{"seq",1ULL<<53},
         {"world","/Other/Test"},{"world","/Game/bad\nrow"},{"world",std::string("/Game/\xff")},{"session","../bad"},
-        {"weapon",-1},{"weapon",16},{"weapon",true},{"weapon",1.0},{"pitch",nan},{"pitch",true},{"pitch",-89.01},{"pitch",89.01},
+        {"weapon",-1},{"weapon",ghost::max_weapon_id+1},{"weapon",true},{"weapon",1.0},{"pitch",nan},{"pitch",true},{"pitch",-89.01},{"pitch",89.01},
         {"flags",-1},{"flags",256},{"flags",true},{"ability",-1},{"ability",9},{"ability",1.0},
         {"shot",-1},{"shot",1ULL<<32},{"shot",true},{"shot",1.5},{"action",-1},{"action",1ULL<<32},{"action",true},
         {"skin","/Game/Unsafe"},{"skin",""},{"skin",Json::array()},{"skin",nullptr},{"skin",true},{"extra",0}};
@@ -25,7 +25,7 @@ static void validation()
         {0,200.01},{2,-200.01},{7,150.01},{9,-150.01},{3,1.002},{6,0},{10,1},{17,-.5},{0,nan},{6,inf},{14,true}})
     { auto s=baseline; s["grip"][index]=value; check(!valid_state(s),"Invalid grip value accepted"); }
     for (const auto* skin:{"runner","story_p3","procedural_p3","larisa","rafik"})
-        for (unsigned weapon=0;weapon<=15;++weapon)
+        for (unsigned weapon=0;weapon<=ghost::max_weapon_id;++weapon)
         { auto s=baseline; s["skin"]=skin; s["weapon"]=weapon; check(valid_state(s),"Supported skin or weapon rejected"); }
 }
 static void wire_and_snapshots()
@@ -48,7 +48,7 @@ static void wire_and_snapshots()
     check(local_state(local())==state(),"Native TSV lost combat fields");
     const auto text=local(); const auto fields=ghost::split(text,'\t');
     for (const auto& [column,value]:std::vector<std::pair<unsigned,std::string>>{
-        {0,"AHG5"},{11,"16"},{12,"nan"},{13,"256"},{14,"9"},{15,"4294967296"},{16,"-1"},
+        {0,"AHG5"},{11,std::to_string(ghost::max_weapon_id+1)},{12,"nan"},{13,"256"},{14,"9"},{15,"4294967296"},{16,"-1"},
         {15,"1.5"},{17,"2"},{17,"True"},{18,"nan"},{18,"201"},{25,"151"},{24,"0"},{28,"True"},{17,"0"}})
     {
         std::string bad;

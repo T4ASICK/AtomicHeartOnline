@@ -38,9 +38,6 @@ if (!$Uninstall) {
     if (!(Test-Path -LiteralPath (Join-Path $Win64 'UE4SS_Signatures') -PathType Container)) {
         throw 'UE4SS installation incomplete; install the Atomic Heart UE4SS_Signatures folder separately.'
     }
-    if (!(Test-Path -LiteralPath (Join-Path $ProjectRoot 'runtime/steam/steam_api64.dll') -PathType Leaf)) {
-        throw 'Steam runtime missing. Use the complete native mod archive.'
-    }
 }
 if ($DryRun) {
     Write-Host "Target: $Win64"
@@ -87,19 +84,6 @@ if (!(Test-Path -LiteralPath (Join-Path $Lua 'settings.ini'))) {
     Copy-Item -LiteralPath (Join-Path $ProjectRoot 'mod\AHGhostCoop\settings.ini') -Destination $Lua
 }
 Copy-Item -LiteralPath $Dll -Destination (Join-Path $Native 'main.dll') -Force
-# Only the independent Steam SDK is needed. Networking runs inside the mod DLL.
-$Bridge=Join-Path $Lua 'bridge'
-$SteamRuntime=Join-Path $ProjectRoot 'runtime\steam'
-if (Test-Path -LiteralPath $SteamRuntime) {
-    $Runtime=Join-Path $Bridge 'runtime'
-    New-Item -ItemType Directory -Path $Runtime -Force | Out-Null
-    Copy-Item -LiteralPath $SteamRuntime -Destination $Runtime -Recurse -Force
-    $InstalledSteamApi=Join-Path $Runtime 'steam/steam_api64.dll'
-    if (Test-Path -LiteralPath $InstalledSteamApi) {
-        # Keep the early mod SDK from satisfying the game's delayed DLL imports.
-        Copy-Item -LiteralPath $InstalledSteamApi -Destination (Join-Path $Runtime 'steam/ahg_steam_api64.dll') -Force
-    }
-}
 if (Test-Path -LiteralPath $InstalledPak) { Copy-Item -LiteralPath $InstalledPak -Destination $Backup }
 New-Item -ItemType Directory -Path (Split-Path -Parent $InstalledPak) -Force | Out-Null
 Copy-Item -LiteralPath $NavigationPak -Destination $InstalledPak -Force
@@ -142,5 +126,11 @@ $OldPak = Join-Path $GamePath 'AtomicHeart\Content\Paks\LogicMods\AHGhostCoop.pa
 if (Test-Path -LiteralPath $OldPak) {
     Move-Item -LiteralPath $OldPak -Destination (Join-Path $Backup 'AHGhostCoop.pak')
 }
-Write-Host "Installed Ghost Co-op 0.12.0 (native networking, no Python). Backup: $Backup"
+# Retire the SDK files from older installations after the rollback copy is saved.
+$LegacySdk=Join-Path $Lua 'bridge\runtime\steam'
+foreach ($Name in @('steam_api64.dll','ahg_steam_api64.dll','SOURCE.json','Steamworks.NET-LICENSE.txt')) {
+    $File=Join-Path $LegacySdk $Name
+    if (Test-Path -LiteralPath $File -PathType Leaf) { Remove-Item -LiteralPath $File -Force }
+}
+Write-Host "Installed Ghost Co-op 0.12.1 (LAN). Backup: $Backup"
 Write-Host 'Home opens Session, Players and Customization. No separate launcher is required.'

@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cwchar>
 #include <exception>
 #include <ios>
@@ -21,7 +20,6 @@
 
 #include "ghost/platform/shared_files.hpp"
 #include "ghost/platform/menu_service.hpp"
-#include "ghost/platform/steam_overlay.hpp"
 #include "ghost/visual/pose_probe.hpp"
 
 #include <atomic>
@@ -74,10 +72,8 @@ class GhostMod final : public RC::CppUserModBase
     ghost::Teleporter teleporter{api, reflection};
     ghost::ModMenu menu{api, reflection};
     GameTickHook game_tick;
-    ghost::platform::SteamOverlay steam_overlay;
-    ghost::platform::NativeMenuService menu_service{steam_overlay};
-    std::string renderer_startup;
-    fs::path mod_dir, state_dir, log_path, game_dir;
+    ghost::platform::NativeMenuService menu_service;
+    fs::path mod_dir, state_dir, log_path;
     std::atomic_bool initialized{false}, faulted{false};
     std::atomic_flag ticking = ATOMIC_FLAG_INIT;
     std::atomic<unsigned> commands{};
@@ -101,8 +97,6 @@ class GhostMod final : public RC::CppUserModBase
     std::string command_session;
     std::uint64_t command_seq{};
     double last_io{}, last_status_io{}, last_command{};
-    double last_overlay_check{};
-    std::string last_overlay_status;
     double last_frame{}, stable_since{}, last_publish{};
     std::string instance, world_key;
     std::uint64_t world_generation{}, sample_seq{};
@@ -377,9 +371,8 @@ class GhostMod final : public RC::CppUserModBase
                 if (now - incoming.heartbeat < 2.0)
                     menu_roster = incoming.roster;
                 session=gui_session;
-                service_ready=session.revision && now-gui_seen<(session.phase=="connecting" ? 35 : 3);
+                service_ready=session.revision && now-gui_seen<3;
             }
-            const auto lobby=session.lobby;
             const int request=menu.update(session,service_ready,menu_roster,world_key,now,
                                           selected_skin,online_enabled,now<action_until ? action_message : "");
             if (!menu.network_command.empty())
@@ -388,22 +381,6 @@ class GhostMod final : public RC::CppUserModBase
                 gui_command = "AHGUI1\t" + instance + "\t" + std::to_string(++gui_seq) + "\t" +
                               menu.network_command + "\n";
                 ++gui_revision;
-            }
-            if (menu.invite_requested)
-            {
-                try
-                {
-                    steam_overlay.open(mod_dir / L"bridge/runtime/steam/ahg_steam_api64.dll",
-                                       lobby);
-                    menu.close();
-                    action_message = "Открыто приглашение Steam";
-                }
-                catch (const std::exception& error)
-                {
-                    action_message = std::string("Steam Overlay: ") + error.what();
-                    std::ofstream(log_path, std::ios::app) << action_message << '\n';
-                }
-                action_until = now + 12;
             }
             switch (request)
             {
@@ -639,31 +616,14 @@ public:
     GhostMod()
     {
         ModName = L"AHGhostCoopNative";
-        ModVersion = L"0.12.0";
-        ModDescription = L"Eight-player LAN and Steam ghosts";
+        ModVersion = L"0.12.1";
+        ModDescription = L"Eight-player LAN ghosts";
         ModAuthors = L"tchas";
         ModIntendedSDKVersion = L"3.0.1";
         DWORD mode{};
         const auto input = GetStdHandle(STD_INPUT_HANDLE);
         if (GetConsoleMode(input, &mode))
             SetConsoleMode(input, (mode | ENABLE_EXTENDED_FLAGS) & ~ENABLE_QUICK_EDIT_MODE);
-        try
-        {
-            std::wstring path(32768, L'\0');
-            const DWORD count =
-                GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-            if (!count || count == path.size())
-                throw std::runtime_error("game executable path unavailable");
-            path.resize(count);
-            steam_overlay.initialize(fs::path(path).parent_path() /
-                                     L"Mods/AHGhostCoop/bridge/runtime/steam/ahg_steam_api64.dll");
-            renderer_startup = "Early Spacewar SDK initialized under a distinct DLL name; AppID " +
-                               std::to_string(steam_overlay.application_id());
-        }
-        catch (const std::exception& error)
-        {
-            renderer_startup = std::string("Early Spacewar initialization: ") + error.what();
-        }
     }
     void on_unreal_init() override
     {
@@ -675,29 +635,13 @@ public:
                 throw std::runtime_error("game executable path unavailable");
             path.resize(count);
             const auto win64 = fs::path(path).parent_path();
-            game_dir = win64.parent_path().parent_path().parent_path();
             mod_dir = win64 / L"Mods" / L"AHGhostCoop";
             state_dir = mod_dir / L"state";
             log_path = win64 / L"Mods" / L"AHGhostCoopNative" / L"native.log";
             fs::create_directories(state_dir);
             fs::create_directories(log_path.parent_path());
-            std::ofstream(log_path) << "AHGhostCoopNative 0.12.0: concrete GameEngine "
+            std::ofstream(log_path) << "AHGhostCoopNative 0.12.1: concrete GameEngine "
                                        "post-tick, protocol AHG6\n";
-            std::ofstream(log_path, std::ios::app) << renderer_startup << '\n';
-            try
-            {
-                steam_overlay.initialize(mod_dir / L"bridge/runtime/steam/ahg_steam_api64.dll");
-                std::ofstream(log_path, std::ios::app)
-                    << "Real Steam UI context: AppID " << steam_overlay.application_id()
-                    << "; Overlay "
-                    << (steam_overlay.attached() ? "attached" : "waiting for renderer") << '\n';
-            }
-            catch (const std::exception& error)
-            {
-                // Steam is optional; LAN and the local menu must still initialize.
-                std::ofstream(log_path, std::ios::app)
-                    << "Steam Overlay startup: " << error.what() << '\n';
-            }
             write_atomic(state_dir / L"local.tsv", "");
             DeleteFileW((state_dir / L"native_command.txt").c_str());
             DeleteFileW((state_dir / L"remote.tsv").c_str());
@@ -776,7 +720,7 @@ public:
         try
         {
             if (initialized.load())
-                menu_service.start(mod_dir, game_dir);
+                menu_service.start(mod_dir);
         }
         catch (const std::exception& error)
         {
@@ -784,26 +728,6 @@ public:
             gui_session.notice = std::string("Сервис подключения: ")+error.what();
         }
         poll_command(now);
-        if (const auto invited = steam_overlay.poll_invitation())
-        {
-            std::scoped_lock lock(exchange_mutex);
-            gui_command = "AHGUI1\t" + instance + "\t" + std::to_string(++gui_seq) +
-                          "\tsteam_invite\t\t\t" + std::to_string(invited) + "\n";
-            ++gui_revision;
-        }
-        if (now - last_overlay_check >= 1.0)
-        {
-            last_overlay_check = now;
-            const std::string report =
-                "AppID=" + std::to_string(steam_overlay.application_id()) +
-                "; Overlay=" + (steam_overlay.attached() ? "enabled" : "unavailable");
-            write_atomic(state_dir / L"steam_overlay_status.txt", report + "\n");
-            if (report != last_overlay_status)
-            {
-                std::ofstream(log_path, std::ios::app) << "Steam UI: " << report << '\n';
-                last_overlay_status = report;
-            }
-        }
         std::string data;
         if (read_shared(state_dir / L"gui_status.tsv", data))
             if (auto session=ghost::parse_menu_session(data))
@@ -887,29 +811,4 @@ extern "C" __declspec(dllexport) RC::CppUserModBase* start_mod()
 extern "C" __declspec(dllexport) void uninstall_mod(RC::CppUserModBase* mod)
 {
     delete mod;
-}
-
-// The standalone Python companion uses the same scoped SDK routing implementation.
-// Loading this DLL alone does not construct GhostMod or access Unreal Engine.
-extern "C" __declspec(dllexport) void* ahg_create_steam_client_route(HMODULE sdk, HMODULE client,
-                                                                     const wchar_t* path,
-                                                                     char* error,
-                                                                     std::uint32_t capacity)
-{
-    try
-    {
-        if (!path)
-            throw std::runtime_error("Missing real Steam client path");
-        return new ghost::platform::SteamClientRoute(sdk, client, path);
-    }
-    catch (const std::exception& exception)
-    {
-        if (error && capacity)
-            std::snprintf(error, capacity, "%s", exception.what());
-        return nullptr;
-    }
-}
-extern "C" __declspec(dllexport) void ahg_destroy_steam_client_route(void* route)
-{
-    delete static_cast<ghost::platform::SteamClientRoute*>(route);
 }

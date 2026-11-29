@@ -47,41 +47,4 @@ inline std::string local(unsigned sequence=1)
 }
 inline Json request(const std::string& id="peer",unsigned sequence=1)
 { return {{"version",6},{"type","state"},{"id",id},{"seq",sequence},{"name","Same name"},{"state",state(sequence)}}; }
-inline Json steam_packet(std::uint64_t sender=2,unsigned sequence=1,const std::string& bridge="bridge2",std::uint64_t lobby=100)
-{
-    return {{"version",6},{"type","steam-state"},{"network",network},{"lobby",std::to_string(lobby)},
-            {"id",std::to_string(sender)},{"bridge",bridge},{"seq",sequence},{"name","Напарник"},{"state",state(sequence)}};
-}
-struct FakeSteam:SteamApi
-{
-    bool pending{},host{},cancelled{},ready=true,send_error{},metadata_error{};
-    std::uint64_t room{},own=1;
-    unsigned created{},joined{},opened{};
-    std::map<std::string,std::string> metadata;
-    std::map<std::uint64_t,std::string> sessions;
-    std::vector<std::uint64_t> left,closed;
-    std::vector<std::string> sent;
-    std::vector<std::pair<std::uint64_t,std::string>> packets;
-    void create() override { ++created; pending=true; host=true; }
-    void join(std::uint64_t id) override { ++joined; pending=true; host=false; room=id; }
-    std::optional<std::uint64_t> poll_lobby() override
-    { if (!pending || !ready) return {}; pending=false; if (host) room=100; return room; }
-    void cancel() override { pending=false; cancelled=true; }
-    void maintenance() override {}
-    std::uint64_t own_id() override { return own; }
-    std::string data(std::uint64_t,const char* key) override { return metadata[key]; }
-    void data(std::uint64_t,const char* key,const std::string& value) override
-    { if (metadata_error) throw std::runtime_error("metadata unavailable"); metadata[key]=value; }
-    void open(std::uint64_t) override { ++opened; }
-    void member_session(std::uint64_t,const std::string&) override {}
-    std::map<std::uint64_t,std::string> members(std::uint64_t) override { return sessions; }
-    bool send(std::uint64_t,std::string_view packet) override
-    { if (send_error) throw std::runtime_error("SDK send unavailable"); sent.emplace_back(packet); return true; }
-    std::vector<std::pair<std::uint64_t,std::string>> receive() override
-    { auto result=std::move(packets); packets.clear(); return result; }
-    void close_peer(std::uint64_t peer) override { closed.push_back(peer); }
-    void leave(std::uint64_t id) override { left.push_back(id); room=0; }
-    void lobby_metadata(std::uint64_t id,const std::string& key)
-    { metadata={{"ahg_network",network},{"ahg_key",key},{"ahg_room",hmac(key,std::string(network)+":"+std::to_string(id))}}; }
-};
 } // namespace network_fixture

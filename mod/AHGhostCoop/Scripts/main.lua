@@ -24,4 +24,4 @@ local function command(value)
 end
 
 RegisterKeyBindAsync(Key.HOME, function() command("menu_toggle") end)
-log("0.12.0 controls ready: Home opens/closes the native mod menu")
+log("0.12.1 controls ready: Home opens/closes the native mod menu")

@@ -8,7 +8,7 @@ struct MenuSession
 {
     std::string instance, mode="none", phase="idle", summary="Запуск сервиса подключения…";
     std::string details, notice, name="Player";
-    std::uint64_t revision{}, lobby{};
+    std::uint64_t revision{};
     unsigned members{}, live{}, expected{};
     bool local_ready{};
     bool active() const { return mode!="none"; }
@@ -34,15 +34,13 @@ inline std::optional<MenuSession> parse_menu_session(std::string_view data)
     };
     unsigned ready{};
     if (fields.size()!=8 || fields[0]!="C" ||
-        (fields[1]!="none" && fields[1]!="steam" && fields[1]!="lan") ||
-        (fields[2]!="idle" && fields[2]!="connecting" && fields[2]!="connected" && fields[2]!="waiting") ||
+        (fields[1]!="none" && fields[1]!="lan") ||
+        (fields[2]!="idle" && fields[2]!="connected" && fields[2]!="waiting") ||
         !integer(fields[3],result.members,8) || !integer(fields[4],result.live,7) ||
         !integer(fields[5],result.expected,7) || !integer(fields[6],ready,1) ||
-        !integer(fields[7],result.lobby,UINT64_MAX)) return {};
+        fields[7]!="0") return {};
     result.mode=fields[1]; result.phase=fields[2]; result.local_ready=ready!=0;
     if (result.live>result.expected || (result.mode=="none")!=(result.phase=="idle") ||
-        (result.mode!="steam" && result.lobby!=0) ||
-        (result.mode=="steam" && result.phase=="connected" && !result.lobby) ||
         (result.members && result.expected>=result.members)) return {};
     std::string* outputs[]={&result.summary,&result.details,&result.notice,&result.name};
     const char tags[]={'S','D','E','N'};

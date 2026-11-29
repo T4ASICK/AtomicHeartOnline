@@ -19,7 +19,6 @@ namespace ghost::net
 {
 using Json=nlohmann::json;
 inline constexpr std::size_t packet_limit=32768;
-inline constexpr char network[]="AHGhostCoop-eight-v4";
 inline constexpr double timeout=2;
 inline std::string hex(const unsigned char* bytes,std::size_t count)
 {
@@ -118,7 +117,7 @@ inline bool valid_state(const Json& state)
         for (const auto& value:state[field]) if (!finite_number(value,field[0]=='p' ? 1e8 : 1e5)) return false;
     }
     if (!finite_number(state["yaw"],36000) || !finite_number(state["pitch"],89) ||
-        !integer(state["weapon"],15) || !integer(state["flags"],255) || !integer(state["ability"],8) ||
+        !integer(state["weapon"],max_weapon_id) || !integer(state["flags"],255) || !integer(state["ability"],8) ||
         !integer(state["shot"],0xffffffffULL) || !integer(state["action"],0xffffffffULL)) return false;
     const auto& grip=state["grip"];
     if (grip.is_null()) return true;

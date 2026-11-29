@@ -68,7 +68,10 @@ public:
         const bool has_equipment = firearm(state.weapon) || melee_weapon(state.weapon);
         if (has_equipment)
             last_equipment = state;
-        const auto& equipment = last_equipment ? *last_equipment : state;
+        auto equipment = last_equipment ? *last_equipment : state;
+        const bool staff = klusha_weapon(equipment.weapon);
+        const bool kuzmich = equipment.weapon == static_cast<unsigned>(WeaponId::Kuzmich);
+        equipment.weapon = weapon_family(equipment.weapon);
         const bool ranged = firearm(equipment.weapon), melee = melee_weapon(equipment.weapon);
         const bool heavy = heavy_weapon(equipment.weapon), rifle = equipment.weapon == 1;
         const bool long_barrel = long_gun(equipment.weapon);
@@ -315,7 +318,16 @@ public:
             origin = origin + rig.forward * (melee_strike * 20) - up * (melee_strike * 12);
             weapon_rotation = axis_angle(rig.right, melee_strike * 1.1f) * aim;
         }
-        if (melee)
+        if (staff)
+        {
+            // Carry the shaft diagonally in front of the body with a lowered elbow.
+            origin = pose[UpperArmR].p +
+                     (rig.forward * (32 + 13 * melee_strike) - rig.right * 5 -
+                      up * (22 - 6 * melee_strike - 17 * crouch)) * body.scale;
+            weapon_rotation = axis_angle(rig.right, .22f * melee_strike) *
+                              axis_angle(rig.forward, -.66f);
+        }
+        else if (melee)
             // The attack already reaches forward. Ease out carry space before
             // the arm reaches its limit, keeping the shaft clear at rest.
             origin = body.wrist(origin) +
@@ -368,8 +380,9 @@ public:
                                 : requested_cast_frame;
         // Pistol wrap, lateral railgun grip and launcher foregrip have different
         // palm orientations. Preserve their physical contact after wrist limits.
-        const auto support_center = support_hand && (equipment.weapon == 2 ||
-                                                     equipment.weapon == 6 || equipment.weapon == 7)
+        const auto support_center = support_hand && (equipment.weapon == 2 || equipment.weapon == 6 ||
+                                                     equipment.weapon == 7 || kuzmich ||
+                                                     equipment.weapon == static_cast<unsigned>(WeaponId::Secateur))
                                         ? std::optional<Vec3>(support_hand->grip_center())
                                         : std::nullopt;
         const auto requested_weapon_rotation = weapon_rotation;
@@ -435,7 +448,8 @@ public:
                     body.arm(start, target, length(rig.rest[lower].p - rig.rest[upper].p),
                              length(rig.rest[hand].p - rig.rest[lower].p), left,
                              rotate(anatomical, {1, 0, 0}), pole, previous_elbows[side], dt,
-                             (long_barrel || heavy || pistol) && (!left || cast < .05f),
+                             (long_barrel || heavy || pistol || (staff && !left)) &&
+                                 (!left || cast < .05f),
                              !left && ranged ? 1.5f
                              : pistol        ? 3.0f
                                              : 8.0f);
@@ -502,6 +516,17 @@ public:
                 const float held_limit = heavy || long_barrel || pistol ? 45.0f : 60.0f;
                 const float maximum_bend = (60 * (1 - held) + held_limit * held) * pi / 180;
                 hand_frame = wrist_cone(hand_frame, along, rig.right, maximum_bend);
+                if (!left && staff)
+                {
+                    // Keep the thumb along the shaft. Allow the wrist to turn around
+                    // that axis without sending the long lower blade into the body.
+                    const auto shaft = rotate(requested_weapon_rotation, up);
+                    const auto fingers = rotate(hand_frame, {1, 0, 0});
+                    const auto tangent = fingers - shaft * dot(fingers, shaft);
+                    hand_frame = frame_rotation(length(tangent) > .001f ? tangent :
+                                                    rotate(requested_weapon_rotation, rig.forward),
+                                                shaft);
+                }
                 hand_frames[side] = hand_frame;
                 out.orient_hand[side] = true;
                 out.finger_axis[side] = rotate(hand_frame, {1, 0, 0});

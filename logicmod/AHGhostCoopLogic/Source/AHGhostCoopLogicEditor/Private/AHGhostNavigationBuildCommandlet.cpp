@@ -36,9 +36,13 @@
 #include "Kismet/KismetInputLibrary.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Engine/Texture2D.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionLinearInterpolate.h"
+#include "Materials/MaterialExpressionPixelNormalWS.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "UObject/UnrealType.h"
 #include "Engine/Font.h"
@@ -205,17 +209,11 @@ bool BuildMenu()
         Add(Parent,Box(FString(Name)+TEXT("Row"),Content,62),4);
     };
     auto* Session=Panel(TEXT("SessionPanel"));
-    Pair(Session,TEXT("ModeRow"),31,TEXT("Steam"),TEXT("LAN"));
     Pair(Session,TEXT("IntentRow"),33,TEXT("Создать"),TEXT("Подключиться"));
-    Add(Session,Box(TEXT("SessionDetailBox"),Text(TEXT("SessionDetail"),TEXT("Создайте лобби, затем пригласите друга через Steam."),14),64),4);
-    Field(Session,TEXT("SteamAddress"),TEXT("ID лобби друга"),TEXT("Например: 109775240000000000"));
+    Add(Session,Box(TEXT("SessionDetailBox"),Text(TEXT("SessionDetail"),TEXT("Задайте код комнаты. Передайте другу код и свой IP."),14),64),4);
     Field(Session,TEXT("LanAddress"),TEXT("Адрес хоста"),TEXT("Например: 192.168.1.10:47777"));
     Field(Session,TEXT("LanRoom"),TEXT("Код комнаты · одинаковый у всех участников"),TEXT("От 4 до 128 символов"));
-    Add(Session,Action(35,TEXT("+ Код комнаты (необязательно)"),40));
-    Field(Session,TEXT("SteamRoom"),TEXT("Код комнаты Steam · необязательно"),TEXT("Можно оставить пустым"));
-    Add(Session,Action(36,TEXT("СОЗДАТЬ ЛОББИ")));
-    Add(Session,Action(37,TEXT("Пригласить друга через Steam")));
-    Add(Session,Action(38,TEXT("Скопировать ID лобби")));
+    Add(Session,Action(36,TEXT("СОЗДАТЬ LAN-СЕРВЕР")));
     Add(Session,Action(39,TEXT("Покинуть сессию")));
     auto* Players=Panel(TEXT("PlayersPanel"));
     Add(Players,Box(TEXT("PlayersHintBox"),Text(TEXT("PlayersHint"),TEXT("Нажмите «Телепортироваться» справа от нужного напарника."),12),28),0);
@@ -243,8 +241,8 @@ bool BuildMenu()
     Add(Custom,Action(51,TEXT("П-3"))); Add(Custom,Action(52,TEXT("Лариса"))); Add(Custom,Action(53,TEXT("Рафик")));
     Add(Custom,Box(TEXT("SkinHintBox"),Text(TEXT("SkinHint"),TEXT("Облик сохраняется автоматически и виден другим игрокам."),12),36),0);
     Rows->AddChildToVerticalBox(Action(1,TEXT("ЗАКРЫТЬ МЕНЮ   /   HOME"),42))->SetPadding(FMargin(0,8,0,0));
-    for (const TCHAR* Name : {TEXT("SteamAddressRow"),TEXT("LanAddressRow"),TEXT("LanRoomRow"),TEXT("SteamRoomRow"),
-         TEXT("ActionRow37"),TEXT("ActionRow38"),TEXT("ActionRow39"),TEXT("PlayersPanel"),TEXT("CustomizationPanel")})
+    for (const TCHAR* Name : {TEXT("LanAddressRow"),TEXT("ActionRow39"),
+         TEXT("PlayersPanel"),TEXT("CustomizationPanel")})
         Widget->WidgetTree->FindWidget(Name)->SetVisibility(ESlateVisibility::Collapsed);
     FKismetEditorUtilities::CompileBlueprint(Widget);
     UEdGraph* Graph=FBlueprintEditorUtils::FindEventGraph(Widget);
@@ -276,7 +274,7 @@ bool BuildMenu()
         Request->SetPropertyValue_InContainer(Instance,0); Value->OnClicked.Broadcast();
         if (Request->GetPropertyValue_InContainer(Instance)!=ActionIds[Index]) return false;
     }
-    for (const TCHAR* Name : {TEXT("NameInput"),TEXT("SteamRoomInput"),TEXT("SteamAddressInput"),TEXT("LanRoomInput"),TEXT("LanAddressInput")})
+    for (const TCHAR* Name : {TEXT("NameInput"),TEXT("LanRoomInput"),TEXT("LanAddressInput")})
         if (!Cast<UEditableTextBox>(Instance->GetWidgetFromName(Name))) return false;
     Request->SetPropertyValue_InContainer(Instance,0);
     const auto Back=Instance->OnPreviewKeyDown(FGeometry(),FKeyEvent(EKeys::Escape,FModifierKeysState(),0,false,0,0));
@@ -334,24 +332,20 @@ bool BuildMenu()
         });
         return Fits;
     };
-    Tint(TEXT("Action21"),true); Tint(TEXT("Action31"),true); Tint(TEXT("Action33"),true);
+    Tint(TEXT("Action21"),true); Tint(TEXT("Action33"),true);
     if (!Render(TEXT("GhostMenu-preview.png"))) return false;
-    Show(TEXT("SteamAddressRow"),true); Show(TEXT("SteamRoomRow"),true);
+    Show(TEXT("LanAddressRow"),true);
     Label(TEXT("LabelAction36"),TEXT("ПОДКЛЮЧИТЬСЯ")); Tint(TEXT("Action33"),false); Tint(TEXT("Action34"),true);
-    if (!Render(TEXT("GhostSteamJoin-preview.png"))) return false;
-    Show(TEXT("SteamAddressRow"),false); Show(TEXT("SteamRoomRow"),false); Show(TEXT("ActionRow35"),false);
-    Show(TEXT("LanAddressRow"),true); Show(TEXT("LanRoomRow"),true); Tint(TEXT("Action31"),false); Tint(TEXT("Action32"),true);
     Label(TEXT("SessionDetail"),TEXT("Введите адрес хоста и общий код комнаты."));
     if (!Render(TEXT("GhostLanJoin-preview.png"))) return false;
     Show(TEXT("LanAddressRow"),false); Show(TEXT("LanRoomRow"),false); Show(TEXT("IntentRow"),false); Show(TEXT("ActionRow36"),false);
-    Show(TEXT("ActionRow37"),true); Show(TEXT("ActionRow38"),true); Show(TEXT("ActionRow39"),true);
-    Tint(TEXT("Action31"),true); Tint(TEXT("Action32"),false);
-    Label(TEXT("StatusText"),TEXT("Steam · Подключено · 2/8"));
-    Label(TEXT("SessionDetail"),TEXT("Персонажи напарников: 0/1. Ваш персонаж готов. Ожидание координат напарников.  ID лобби: 109775240000000000"));
+    Show(TEXT("ActionRow39"),true);
+    Label(TEXT("StatusText"),TEXT("LAN · Подключено · 2/8"));
+    Label(TEXT("SessionDetail"),TEXT("Персонажи напарников: 0/1. Ваш персонаж готов. Ожидание координат напарников."));
     if (!Render(TEXT("GhostSession-preview.png"))) return false;
     Show(TEXT("SessionPanel"),false); Show(TEXT("PlayersPanel"),true);
     Tint(TEXT("Action21"),false); Tint(TEXT("Action22"),true); Label(TEXT("PageTitle"),TEXT("ИГРОКИ"));
-    Label(TEXT("StatusText"),TEXT("Steam · Подключено · 8/8"));
+    Label(TEXT("StatusText"),TEXT("LAN · Подключено · 8/8"));
     Label(TEXT("PlayersDetail"),TEXT("Персонажи напарников: 7/7. Ваш персонаж готов."));
     for (int32 Index=0;Index<7;++Index)
     {
@@ -425,15 +419,66 @@ bool BuildOpaqueWeapon()
 {
     UPackage* Package=CreatePackage(TEXT("/Game/Mods/AHGhostCoopNavigation/M_GhostWeaponOpaque"));
     UMaterial* Material=NewObject<UMaterial>(Package,TEXT("M_GhostWeaponOpaque"),RF_Public|RF_Standalone);
-    Material->BlendMode=BLEND_Opaque; Material->bDisableDepthTest=false;
+    // The masked depth path keeps textured weapon surfaces stable when
+    // viewed up close. Keep the mask fully covered for the visible slots.
+    Material->BlendMode=BLEND_Masked;
+    Material->DitherOpacityMask=true;
+    Material->bDisableDepthTest=false;
     Material->bUsedWithSkeletalMesh=true;
-    auto* Color=NewObject<UMaterialExpressionConstant3Vector>(Material);
-    Color->Constant=FLinearColor(.075f,.095f,.11f); Material->Expressions.Add(Color); Material->BaseColor.Expression=Color;
-    Material->Metallic.Constant=.65f; Material->Roughness.Constant=.42f;
+    Material->SetShadingModel(MSM_Unlit);
+    auto* Color=NewObject<UMaterialExpressionVectorParameter>(Material);
+    Color->ParameterName=TEXT("FallbackColor");
+    Color->DefaultValue=FLinearColor(.075f,.095f,.11f);
+    Material->Expressions.Add(Color);
+    auto* Opacity=NewObject<UMaterialExpressionScalarParameter>(Material);
+    Opacity->ParameterName=TEXT("WeaponOpacity");
+    Opacity->DefaultValue=1;
+    Material->Expressions.Add(Opacity);
+    Material->OpacityMask.Connect(0,Opacity);
+    auto* UseTextures=NewObject<UMaterialExpressionScalarParameter>(Material);
+    UseTextures->ParameterName=TEXT("UseOriginalTextures");
+    UseTextures->DefaultValue=0;
+    Material->Expressions.Add(UseTextures);
+    auto* Diffuse=NewObject<UMaterialExpressionTextureSampleParameter2D>(Material);
+    Diffuse->ParameterName=TEXT("Diffuse");
+    Diffuse->Texture=LoadObject<UTexture2D>(nullptr,TEXT("/Engine/EngineMaterials/DefaultDiffuse.DefaultDiffuse"));
+    if (!Diffuse->Texture) return false;
+    Diffuse->AutoSetSampleType();
+    Diffuse->AutomaticViewMipBias=false;
+    auto* CoarseMip=NewObject<UMaterialExpressionScalarParameter>(Material);
+    CoarseMip->ParameterName=TEXT("TextureMipBias");
+    CoarseMip->DefaultValue=0;
+    Material->Expressions.Add(CoarseMip);
+    Diffuse->MipValueMode=TMVM_MipBias;
+    Diffuse->MipValue.Connect(0,CoarseMip);
+    Material->Expressions.Add(Diffuse);
+    auto* BaseColor=NewObject<UMaterialExpressionLinearInterpolate>(Material);
+    BaseColor->A.Connect(0,Color);
+    BaseColor->B.Connect(0,Diffuse);
+    BaseColor->Alpha.Connect(0,UseTextures);
+    Material->Expressions.Add(BaseColor);
+    auto* Normal=NewObject<UMaterialExpressionPixelNormalWS>(Material);
+    Material->Expressions.Add(Normal);
+    // A fixed world-space fill gives the original albedo some form without
+    // running the first-person material's lighting and depth effects.
+    auto* Shade=NewObject<UMaterialExpressionCustom>(Material);
+    Shade->OutputType=CMOT_Float3;
+    Shade->Description=TEXT("Weapon diffuse lighting");
+    Shade->Inputs.SetNum(2);
+    Shade->Inputs[0].InputName=TEXT("Albedo");
+    Shade->Inputs[0].Input.Connect(0,BaseColor);
+    Shade->Inputs[1].InputName=TEXT("SurfaceNormal");
+    Shade->Inputs[1].Input.Connect(0,Normal);
+    Shade->Code=TEXT("float Facing = dot(SurfaceNormal, float3(0.42, -0.36, 0.83));\n"
+                     "return Albedo * (0.050 + 0.0475 * saturate(Facing));");
+    Material->Expressions.Add(Shade);
+    Material->EmissiveColor.Connect(0,Shade);
     Material->PostEditChange();
-    if (Material->GetBlendMode()!=BLEND_Opaque || Material->bDisableDepthTest ||
-        !Material->bUsedWithSkeletalMesh) return false;
-    UE_LOG(LogTemp,Display,TEXT("Ghost Dominator material self-test: opaque blend, depth testing enabled"));
+    if (Material->GetBlendMode()!=BLEND_Masked || !Material->DitherOpacityMask || Material->bDisableDepthTest ||
+        !Material->bUsedWithSkeletalMesh || !Material->GetShadingModels().HasShadingModel(MSM_Unlit) ||
+        !Material->EmissiveColor.IsConnected() || Material->WorldPositionOffset.IsConnected() ||
+        Material->PixelDepthOffset.IsConnected()) return false;
+    UE_LOG(LogTemp,Display,TEXT("Ghost weapon material self-test: depth-tested textured fill, no dynamic lighting or depth offsets"));
     return SaveAsset(Package,Material);
 }
 }

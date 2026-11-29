@@ -49,7 +49,7 @@ try {
     Assert (!(Test-Path -LiteralPath (Join-Path $Mods 'AHGhostCoopNative\dlls\main.dll'))) 'Dry run installed the mod'
     & $Installer -GamePath $Game
     $Bridge=Join-Path $Mods 'AHGhostCoop\bridge'
-    Assert (Test-Path -LiteralPath (Join-Path $Bridge 'runtime/steam/ahg_steam_api64.dll')) 'Independent Steam SDK missing'
+    Assert (!(Test-Path -LiteralPath (Join-Path $Bridge 'runtime/steam'))) 'Installer copied the Steam SDK'
     Assert (!(Test-Path -LiteralPath (Join-Path $Bridge 'server'))) 'Installer installed a Python bridge'
     Assert (!(Test-Path -LiteralPath (Join-Path $Bridge 'runtime/python'))) 'Installer installed a Python interpreter'
     Assert (!(Test-Path -LiteralPath (Join-Path $Bridge 'runtime.ini'))) 'Installer wrote obsolete Python settings'
@@ -63,10 +63,23 @@ try {
     $Profile=Join-Path $State 'profile.json'
     [IO.File]::WriteAllText($Profile,'{"version":1,"name":"Persistent player"}',[Text.UTF8Encoding]::new($false))
     $ProfileHash=(Get-FileHash -LiteralPath $Profile).Hash
+    $LegacySdk=Join-Path $Bridge 'runtime/steam'
+    New-Item -ItemType Directory -Path $LegacySdk -Force | Out-Null
+    $LegacyFiles=@('steam_api64.dll','ahg_steam_api64.dll','SOURCE.json','Steamworks.NET-LICENSE.txt')
+    foreach ($Name in $LegacyFiles) { [IO.File]::WriteAllText((Join-Path $LegacySdk $Name),'old mod SDK') }
+    $GameSteamDll=Join-Path $Win64 'steam_api64.dll'
+    [IO.File]::WriteAllText($GameSteamDll,'game SDK')
     $Lock=[IO.File]::Open((Join-Path $State 'bridge.lock'),'OpenOrCreate','ReadWrite','ReadWrite')
     $Lock.WriteByte(48)
     $Lock.Lock(0,1)
     try { & $Installer -GamePath $Game } finally { $Lock.Dispose() }
+    $BackupRoot=Join-Path $Win64 'AHGhostCoopBackups'
+    $UpdateBackup=Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+    foreach ($Name in $LegacyFiles) {
+        Assert (!(Test-Path -LiteralPath (Join-Path $LegacySdk $Name))) "Upgrade left the old mod SDK file $Name"
+        Assert (Test-Path -LiteralPath (Join-Path $UpdateBackup.FullName "AHGhostCoop/bridge/runtime/steam/$Name")) "Upgrade did not back up $Name"
+    }
+    Assert ([IO.File]::ReadAllText($GameSteamDll) -eq 'game SDK') 'Upgrade changed the game SDK'
     $Text=[IO.File]::ReadAllText((Join-Path $Mods 'mods.txt'))
     Assert ($Text.Contains('UnrelatedMod : 1')) 'Unrelated mod changed'
     Assert (($Text -split 'AHGhostCoop : 1').Count -eq 2) 'Duplicate mod enable entry'
@@ -112,13 +125,14 @@ try {
     $Fields=[IO.File]::ReadAllText($Command).TrimEnd("`r","`n").Split("`t")
     Assert ($Fields.Count -eq 7 -and $Fields[0] -eq 'AHGUI1' -and $Fields[3] -eq 'lan_host' -and
         $Fields[4] -eq 'Saved nick' -and $Fields[5] -eq 'room' -and $Fields[6] -eq '') 'LAN launcher command mismatch'
-    & $Start -GamePath $Game -Role Join -Transport Steam -Lobby 109775242292647873
+    & $Start -GamePath $Game -Role Join -Server '192.168.1.10:47777' -Room room
     $Fields=[IO.File]::ReadAllText($Command).TrimEnd("`r","`n").Split("`t")
-    Assert ($Fields[3] -eq 'steam_join' -and $Fields[4] -eq '' -and $Fields[6] -eq '109775242292647873') 'Steam launcher command mismatch'
+    Assert ($Fields[3] -eq 'lan_join' -and $Fields[4] -eq '' -and $Fields[5] -eq 'room' -and
+        $Fields[6] -eq '192.168.1.10:47777') 'LAN join launcher command mismatch'
     $Before=(Get-FileHash -LiteralPath $Command).Hash
     $Rejected=$false
-    try { & $Start -GamePath $Game -Role Join -Transport Steam -Lobby invalid } catch { $Rejected=$true }
-    Assert ($Rejected -and (Get-FileHash -LiteralPath $Command).Hash -eq $Before) 'Invalid lobby changed the pending command'
+    try { & $Start -GamePath $Game -Role Join -Transport Steam -Server '192.168.1.10' -Room room } catch { $Rejected=$true }
+    Assert ($Rejected -and (Get-FileHash -LiteralPath $Command).Hash -eq $Before) 'Removed Steam transport changed the pending command'
     (Get-Item -LiteralPath $Status).LastWriteTime=(Get-Date).AddSeconds(-10)
     $Rejected=$false
     try { & $Start -GamePath $Game -Role Host -Transport LAN -Room room } catch { $Rejected=$true }
@@ -135,7 +149,7 @@ try {
     try { & $Installer -GamePath $Game } catch { $Rejected=$_.Exception.Message.Contains('Unsupported UE4SS') }
     Assert $Rejected 'Unknown runtime was accepted'
     Assert ((Get-FileHash -LiteralPath (Join-Path $Win64 'UE4SS.dll')).Hash -eq $UnsupportedHash) 'Unsupported UE4SS was replaced'
-    Write-Host 'Installer tests passed: native install/update without Python, launchers, service freshness, nickname/skin preservation, UE4SS validation and uninstall.'
+    Write-Host 'Installer tests passed: LAN install/update, old SDK cleanup, launchers, service freshness, nickname/skin preservation, UE4SS validation and uninstall.'
 } finally {
     $Resolved=[IO.Path]::GetFullPath($Temp)
     $Parent=[IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')+'\'

@@ -48,17 +48,19 @@ class RafikRig
                          delta*rafik_data::reference[i].q};
             }
     }
-    void carrier(Presentation& presentation, Quat original)
+    void carrier(Presentation& presentation, const BonePose& original, bool two_handed)
     {
         auto& weapon=presentation.weapon;
-        const auto turn=original*inverse(weapon.q);
-        for (int side=0;side<2;++side)
+        const auto turn=original.q*inverse(weapon.q);
+        const auto pivot=two_handed ? weapon.p : original.p;
+        const int first_side=two_handed ? 0 : 1;
+        for (int side=first_side;side<2;++side)
             for (std::size_t i=0;i<pose.size();++i)
                 if (hand_children[side][i])
-                    pose[i]={weapon.p+rotate(turn,pose[i].p-weapon.p),turn*pose[i].q};
-        weapon.q=original;
+                    pose[i]={pivot+rotate(turn,pose[i].p-weapon.p),turn*pose[i].q};
+        weapon={pivot,original.q};
         std::array<std::array<float,2>,2> lengths;
-        for (int side=0;side<2;++side)
+        for (int side=first_side;side<2;++side)
         {
             const auto& a=arms[side];
             lengths[side]={length(rafik_data::reference[a[1]].p-rafik_data::reference[a[0]].p),
@@ -68,7 +70,7 @@ class RafikRig
         for (int iteration=0;iteration<64;++iteration)
         {
             const auto previous=shift;
-            for (int side=0;side<2;++side)
+            for (int side=first_side;side<2;++side)
             {
                 const auto& a=arms[side];
                 const auto along=pose[a[2]].p+shift-pose[a[0]].p;
@@ -81,7 +83,7 @@ class RafikRig
             if (length(shift-previous)<1e-6f) break;
         }
         weapon.p=weapon.p+shift;
-        for (int side=0;side<2;++side)
+        for (int side=first_side;side<2;++side)
         {
             for (std::size_t i=0;i<pose.size();++i)
                 if (hand_children[side][i]) pose[i].p=pose[i].p+shift;
@@ -109,8 +111,8 @@ class RafikRig
 public:
     Full pose=rafik_data::reference;
     RafikRig()
-        : pelvis(named(L"Ass")),torso(named(L"Torso")),head(named(L"Head")),neck_base(named(L"Neck2")),
-          neck{neck_base,named(L"Neck1"),named(L"Neck"),head},
+        : pelvis(named(L"Ass")),torso(named(L"Torso")),head(named(L"Head")),neck_base(named(L"Neck")),
+          neck{named(L"Neck2"),named(L"Neck1"),neck_base,head},
           cylinders{{{named(L"Leg1HydraulicU_L"),named(L"Leg1HydraulicD_L")},
                      {named(L"Leg2HydraulicU_L"),named(L"Leg2HydraulicD_L")},
                      {named(L"ArmHydraulicU_L"),named(L"ArmHydraulicD_L")},
@@ -155,17 +157,25 @@ public:
         const auto new_q=pose[pelvis].q*inverse(rafik_data::reference[pelvis].q)*rafik_data::reference[torso].q;
         const auto old_p=pose[torso].p;
         const auto correction=new_q*inverse(pose[torso].q);
-        const auto original_weapon=presentation.weapon.q;
+        const auto original_weapon=presentation.weapon;
         for (std::size_t i=0;i<pose.size();++i)
             if (upper[i]) pose[i]={new_p+rotate(correction,pose[i].p-old_p),correction*pose[i].q};
         presentation.weapon={new_p+rotate(correction,presentation.weapon.p-old_p),correction*presentation.weapon.q};
-        if (presentation.weapon_visible && firearm(presentation.weapon_id)) carrier(presentation,original_weapon);
+        const bool two_handed=firearm(presentation.weapon_id);
+        if (presentation.weapon_visible && (two_handed || klusha_weapon(presentation.weapon_id)))
+            carrier(presentation,original_weapon,two_handed);
         const auto body_delta=pose[torso].q*inverse(rafik_data::reference[torso].q);
         const auto pivot=point(pose[torso],rafik_data::reference[torso],rafik_data::reference[neck_base].p);
-        const auto look=axis_angle({0,1,0},-std::clamp(state.pitch*.6f,-15.0f,30.0f)*pi/180);
+        // The curved support is rigid in the torso frame. Pitch belongs to the
+        // upper Neck hinge; rotating Neck1 about Neck2 opens the lower socket.
+        const auto look=body_delta*axis_angle({0,1,0},-std::clamp(state.pitch*.6f,-15.0f,30.0f)*pi/180);
         for (const auto i:neck)
-            pose[i]={pivot+rotate(look,rafik_data::reference[i].p-rafik_data::reference[neck_base].p),
-                     (i==neck_base ? body_delta : look)*rafik_data::reference[i].q};
+            if (i==neck_base || i==head)
+                pose[i]={pivot+rotate(look,rafik_data::reference[i].p-rafik_data::reference[neck_base].p),
+                         look*rafik_data::reference[i].q};
+            else
+                pose[i]={point(pose[torso],rafik_data::reference[torso],rafik_data::reference[i].p),
+                         body_delta*rafik_data::reference[i].q};
         const auto head_delta=pose[head].q*inverse(rafik_data::reference[head].q);
         for (int i=0;i<12;++i)
         {

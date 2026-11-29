@@ -2,7 +2,7 @@
 param([string]$ArchivePath,[string]$SymbolsArchivePath)
 $ErrorActionPreference='Stop'
 $Root=Split-Path -Parent $PSScriptRoot
-$Archive=if ($ArchivePath) { [IO.Path]::GetFullPath($ArchivePath) } else { Join-Path $Root 'dist\AHGhostCoop-0.12.0.zip' }
+$Archive=if ($ArchivePath) { [IO.Path]::GetFullPath($ArchivePath) } else { Join-Path $Root 'dist\AHGhostCoop-0.12.1.zip' }
 $SymbolsArchive=if ($SymbolsArchivePath) { [IO.Path]::GetFullPath($SymbolsArchivePath) } else {
     Join-Path (Split-Path -Parent $Archive) ([IO.Path]::GetFileNameWithoutExtension($Archive)+'-symbols.zip')
 }
@@ -10,21 +10,15 @@ if ($Archive -eq $SymbolsArchive) { throw 'Player and symbols archives must have
 foreach ($Name in @('AHGhostCoopNative.dll','AHGhostCoopNative.pdb','AHGhostCoopNative.map','AHGhostCoopNavigation_P.pak')) {
     if (!(Test-Path -LiteralPath (Join-Path $Root "dist\$Name") -PathType Leaf)) { throw "Build artifact missing: dist\$Name" }
 }
-foreach ($Name in @('steam_api64.dll','SOURCE.json','Steamworks.NET-LICENSE.txt')) {
-    if (!(Test-Path -LiteralPath (Join-Path $Root ('runtime/steam/'+$Name)) -PathType Leaf)) {
-        throw "Steam dependency missing: $Name. Run tools/setup_steam.ps1 first."
-    }
-}
 $Stage=Join-Path $Root ('local\packages\'+[guid]::NewGuid().ToString('N'))
 $Package=Join-Path $Stage 'AHGhostCoop'
 New-Item -ItemType Directory -Path $Package -Force | Out-Null
 $PlayerFiles=@(
-    'README.md','LICENSE','THIRD_PARTY_NOTICES.md','Install.cmd','Host.cmd','Join.cmd','Diagnostics.cmd','SteamHost.cmd','SteamJoin.cmd',
-    'assets/sponsor-ru.svg','assets/sponsor-en.svg','assets/ui/steam-lobby.png','assets/ui/teleport-players.png',
-    'tools/install.ps1','tools/start.ps1','tools/diagnose.ps1','tools/firewall.ps1',
+    'README.md','LICENSE','THIRD_PARTY_NOTICES.md','Install.cmd','Host.cmd','Join.cmd','Diagnostics.cmd','DiagnoseStartup.cmd',
+    'assets/sponsor-ru.svg','assets/sponsor-en.svg','assets/ui/lan-session.png','assets/ui/teleport-players.png',
+    'tools/install.ps1','tools/start.ps1','tools/diagnose.ps1','tools/diagnose_startup.ps1','tools/firewall.ps1',
     'mod/AHGhostCoop/settings.ini','mod/AHGhostCoop/Scripts/main.lua',
-    'dist/AHGhostCoopNative.dll','dist/AHGhostCoopNavigation_P.pak',
-    'runtime/steam/steam_api64.dll','runtime/steam/SOURCE.json','runtime/steam/Steamworks.NET-LICENSE.txt'
+    'dist/AHGhostCoopNative.dll','dist/AHGhostCoopNavigation_P.pak'
 )
 foreach ($Relative in $PlayerFiles) {
     $Destination=Join-Path $Package $Relative
@@ -36,7 +30,6 @@ $ReadmePath=Join-Path $Package 'README.md'
 $Readme=[IO.File]::ReadAllText($ReadmePath)
 $Readme=[regex]::Replace($Readme,'(?im)^[ \t]*!\[[^\]\r\n]*\]\(assets/gameplay/[^)\r\n]+\.gif\)[ \t]*\r?\n(?:[ \t]*\r?\n)?','')
 [IO.File]::WriteAllText($ReadmePath,$Readme,(New-Object Text.UTF8Encoding($false)))
-Copy-Item -LiteralPath (Join-Path $Package 'runtime/steam/steam_api64.dll') -Destination (Join-Path $Package 'runtime/steam/ahg_steam_api64.dll')
 $LicenseFiles=@{
     'native/vendor/minhook-1.3.4/LICENSE.txt'='licenses/MinHook-LICENSE.txt'
     'native/vendor/quaternius/LICENSE.txt'='licenses/Quaternius-LICENSE.txt'

@@ -308,7 +308,7 @@ public:
             }
             visual.procedural.update(reflection, api.weak_get(&visual.component), local_velocity,
                                      state.combat, now, stock_bounds);
-            weapons.update(visual, state.combat);
+            weapons.update(visual, state.combat, now);
             if (state.combat.weapon == 1 && !stock_error.empty())
                 visual.weapon_error = "stock fallback: " + stock_error;
             visual.running = moving;

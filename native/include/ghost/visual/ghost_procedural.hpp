@@ -167,13 +167,12 @@ struct ProceduralPose
         if (!cadence.due(now))
             return;
         requested_pose_valid = false;
+        const std::array palms{hands[0].rig->grip_center(), hands[1].rig->grip_center()};
         CombatState fitted = combat;
-        if (source_palms)
-            fitted = gait::character_grip(
-                combat, *source_palms, {hands[0].rig->grip_center(), hands[1].rig->grip_center()});
-        fitted = gait::scaled_weapon_grip(
-            fitted, {hands[0].rig->grip_center(), hands[1].rig->grip_center()},
-            weapon_visual_scale(fitted.weapon));
+        if (const auto grip = gait::cosmetic_weapon_grip(combat.weapon))
+            fitted = gait::fit_cosmetic_grip(combat, *grip, palms);
+        else if (source_palms)
+            fitted = gait::character_grip(combat, *source_palms, palms);
         presentation = animator.evaluate(*rig, velocity, fitted, now, stock_bounds, &*hands[0].rig);
         auto& pose = presentation->pose;
         for (int side = 0; side < 2; ++side)

@@ -138,7 +138,7 @@ def reference_skeleton(data, names, root_name="root"):
                 values = r.unpack("10f")
                 check(all(math.isfinite(v) for v in values), "nonfinite reference transform")
                 check(abs(sum(v*v for v in values[:4])-1) < .001, "reference quaternion norm")
-                check(all(1e-6 <= v <= 1000 for v in values[7:]), "unsupported reference scale")
+                check(all(1e-6 <= abs(v) <= 1000 for v in values[7:]), "unsupported reference scale")
                 q, p, scale = list(values[:4]), list(values[4:7]), list(values[7:])
                 bone["local_p"], bone["local_q"], bone["local_s"] = p, q, scale
                 if bone["parent"] >= 0:
@@ -340,8 +340,8 @@ def export_mesh(path, root_name="root", render_attributes=False):
                     sources=[dict(path=str(p.relative_to(ROOT)), sha256=hashlib.sha256(data).hexdigest()) for p, data in sources]))
 
 
-def weapon_ids(path):
-    """Use the repository's exact mesh whitelist, never infer IDs from axes/names."""
+def weapon_profiles(path):
+    """Read complete assemblies, including assets shared by cosmetic variants."""
     source = bounded_read(path).decode("utf-8")
     groups = dict(re.findall(r"inline constexpr std::array<WeaponMesh,\s*\d+>\s+"
                              r"(weapon_meshes_\w+)\{\{(.*?)\}\};", source, re.S))
@@ -349,11 +349,31 @@ def weapon_ids(path):
         r'\{\s*(\d+)\s*,\s*"[^"]+"\s*,\s*(weapon_meshes_\w+)\s*\}', source)}
     result = {}
     for group, block in groups.items():
-        check(group in ids and 1 <= ids[group] <= 15 and ids[group] != 13, "weapon whitelist group")
-        for asset in re.findall(r'\{\s*L"(/Game/[^"\n]+)\.[^"\n]+",', block):
-            check(asset not in result, "duplicate weapon whitelist mesh")
-            result[asset] = ids[group]
+        check(group in ids and 1 <= ids[group] <= 255 and ids[group] != 13, "weapon whitelist group")
+        pieces = []
+        pattern = (r'\{\s*L"(/Game/[^"\n]+)\.[^"\n]+"\s*,\s*'
+                   r'L"([^"\n]+)"\s*,\s*(true|false)'
+                   r'(?:\s*,\s*L"([^"\n]+)")?\s*\}')
+        for asset, skeleton, follow, attachment in re.findall(pattern, block):
+            check(asset not in [piece['asset'] for piece in pieces], "duplicate weapon profile mesh")
+            pieces.append(dict(asset=asset, skeleton=skeleton, follow=follow=='true', attachment=attachment))
+        check(pieces and not pieces[0]['follow'] and not pieces[0]['attachment'], "weapon profile base")
+        check(ids[group] not in result, "duplicate weapon profile ID")
+        result[ids[group]] = pieces
     check(result, "weapon whitelist empty")
+    return result
+
+
+def weapon_ids(path, profile=None):
+    """Map assets to the first profile, or explicitly select a shared variant."""
+    profiles = weapon_profiles(path)
+    if profile is not None:
+        check(profile in profiles, "unknown weapon profile")
+        profiles = {profile: profiles[profile]}
+    result = {}
+    for weapon, pieces in profiles.items():
+        for piece in pieces:
+            result.setdefault(piece['asset'], weapon)
     return result
 
 

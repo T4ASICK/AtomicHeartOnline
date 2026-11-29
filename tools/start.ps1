@@ -4,8 +4,7 @@ param(
     [string]$Name,
     [string]$Room,
     [string]$Server,
-    [ValidateSet('LAN','Steam')][string]$Transport='LAN',
-    [string]$Lobby,
+    [ValidateSet('LAN')][string]$Transport='LAN',
     [string]$GamePath='C:\Program Files (x86)\Steam\steamapps\common\Atomic Heart'
 )
 $ErrorActionPreference='Stop'
@@ -18,23 +17,16 @@ if (!(Test-Path -LiteralPath $Status) -or ((Get-Date)-(Get-Item -LiteralPath $St
 }
 if (!$Role) { $Role=Read-Host 'Host or Join' }
 if ($Role -notin @('Host','Join')) { throw 'Choose Host or Join' }
-if ($Transport -eq 'LAN' -and !$Room) { $Room=Read-Host 'Shared room code (4-128 characters)' }
+if (!$Room) { $Room=Read-Host 'Shared room code (4-128 characters)' }
 $Address=''
 if ($Role -eq 'Join') {
-    if ($Transport -eq 'Steam') {
-        if (!$Lobby) { $Lobby=Read-Host 'Steam lobby ID' }
-        [uint64]$ParsedLobby=0
-        if (![uint64]::TryParse($Lobby,[ref]$ParsedLobby) -or !$ParsedLobby) { throw 'Enter a valid numeric lobby ID.' }
-        $Address=$Lobby
-    } else {
-        if (!$Server) { $Server=Read-Host 'Host IPv4 address (optionally :47777)' }
-        $Address=$Server
-    }
+    if (!$Server) { $Server=Read-Host 'Host IPv4 address (optionally :47777)' }
+    $Address=$Server
 }
 foreach ($Value in @($Name,$Room,$Address)) {
     if ($Value.Length -gt 256 -or $Value -match '[\x00-\x1f\x7f]') { throw 'Invalid command field.' }
 }
-$Verb=$Transport.ToLowerInvariant()+'_'+$(if($Role -eq 'Host'){'host'}else{'join'})
+$Verb=if ($Role -eq 'Host') { 'lan_host' } else { 'lan_join' }
 $Text="AHGUI1`t$([guid]::NewGuid().ToString('N'))`t1`t$Verb`t$Name`t$Room`t$Address`n"
 $Destination=Join-Path $State 'gui_command.tsv'
 $Temporary=$Destination+'.'+[guid]::NewGuid().ToString('N')+'.cmd-tmp'

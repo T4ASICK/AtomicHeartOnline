@@ -39,3 +39,4 @@ venv/
 .env
 .env.*
 !.env.example
+/AHGhostCoop-startup-report.txt

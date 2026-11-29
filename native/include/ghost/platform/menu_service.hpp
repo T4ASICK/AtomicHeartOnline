@@ -1,6 +1,7 @@
 #pragma once
 #include "ghost/network/session.hpp"
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <chrono>
 
@@ -10,7 +11,6 @@ namespace ghost::platform
 // Unreal objects remain exclusively on the existing game-thread tick.
 class NativeMenuService
 {
-    SteamOverlay& sdk;
     std::thread worker;
     std::atomic_bool stopping{};
     std::atomic_bool failed{};
@@ -18,14 +18,13 @@ class NativeMenuService
     std::string error;
     ULONGLONG retry_at{};
 public:
-    explicit NativeMenuService(SteamOverlay& overlay):sdk(overlay){}
     ~NativeMenuService() { stop(); }
     void stop()
     {
         stopping=true;
         if (worker.joinable()) worker.join();
     }
-    void start(const std::filesystem::path& mod,const std::filesystem::path&)
+    void start(const std::filesystem::path& mod)
     {
         if (worker.joinable() && !failed.load()) return;
         const auto now=GetTickCount64();
@@ -39,8 +38,7 @@ public:
                 const auto state=mod/L"state";
                 std::filesystem::create_directories(state);
                 net::StateLock owner(state/L"gui_service.lock");
-                net::SteamNetwork steam(sdk,mod/L"bridge/runtime/steam/ahg_steam_api64.dll");
-                net::Session session(state,steam);
+                net::Session session(state);
                 while (!stopping.load(std::memory_order_relaxed))
                 {
                     session.step(static_cast<double>(GetTickCount64())/1000);
